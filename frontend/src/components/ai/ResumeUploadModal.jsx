@@ -15,8 +15,8 @@ import {
   FileCheck
 } from 'lucide-react';
 
-import { API_BASE_URL, getApiUrl } from '../../services/apiConfig';
-import { extractTextFromPDF } from '../../services/aiExtractionService';
+import { API_BASE_URL, apiFetch } from '../../services/apiConfig';
+import { extractTextFromPDF, parseResumeWithAPI } from '../../services/aiExtractionService';
 
 export default function ResumeUploadModal() {
   const { isResumeModalOpen, setIsResumeModalOpen, applyResumeData, showToast } = usePortfolio();
@@ -36,13 +36,22 @@ export default function ResumeUploadModal() {
   // Convert file to base64 then send to backend
   const handleFileUpload = async (file) => {
     if (!file) return;
+    if (file.size > 3 * 1024 * 1024) {
+      setParseError('Use a file under 3 MB or paste the resume text.');
+      return;
+    }
+    const fileType = file.name.split('.').pop().toLowerCase();
+    if (!['pdf', 'txt', 'json'].includes(fileType)) {
+      setParseError('Choose a PDF, text, or JSON file.');
+      return;
+    }
     setFileName(file.name);
     setIsParsing(true);
     setExtractedData(null);
     setParseError('');
 
     try {
-      if (file.name.endsWith('.json')) {
+      if (fileType === 'json') {
         // JSON config — apply directly
         const jsonText = await file.text();
         const json = JSON.parse(jsonText);
@@ -53,7 +62,7 @@ export default function ResumeUploadModal() {
 
       let response;
 
-      if (file.name.endsWith('.pdf')) {
+      if (fileType === 'pdf') {
         const arrayBuffer = await file.arrayBuffer();
         let extractedPdfText = '';
 
@@ -67,7 +76,7 @@ export default function ResumeUploadModal() {
         }
 
         if (extractedPdfText && extractedPdfText.trim().length > 30) {
-          response = await fetch(getApiUrl('/api/ai/parse-resume'), {
+          response = await apiFetch('/api/ai/parse-resume', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text: extractedPdfText })
@@ -79,7 +88,7 @@ export default function ResumeUploadModal() {
           bytes.forEach(b => binary += String.fromCharCode(b));
           const base64 = btoa(binary);
 
-          response = await fetch(getApiUrl('/api/ai/parse-resume'), {
+          response = await apiFetch('/api/ai/parse-resume', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ pdf: base64 })
@@ -89,7 +98,7 @@ export default function ResumeUploadModal() {
         // TXT / DOCX — read as text
         const text = await file.text();
         setResumeText(text);
-        response = await fetch(getApiUrl('/api/ai/parse-resume'), {
+        response = await apiFetch('/api/ai/parse-resume', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text })
@@ -122,7 +131,7 @@ export default function ResumeUploadModal() {
     setExtractedData(null);
     setParseError('');
     try {
-      const response = await fetch(getApiUrl('/api/ai/parse-resume'), {
+      const response = await apiFetch('/api/ai/parse-resume', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: resumeText })
@@ -231,7 +240,7 @@ export default function ResumeUploadModal() {
                 >
                   <input
                     type="file"
-                    accept=".pdf,.txt,.json,.docx"
+                    accept=".pdf,.txt,.json"
                     onChange={(e) => {
                       if (e.target.files?.[0]) handleFileUpload(e.target.files[0]);
                     }}

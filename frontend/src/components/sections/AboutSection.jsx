@@ -2,10 +2,7 @@ import React from 'react';
 import { usePortfolio } from '../../context/PortfolioContext';
 import { 
   Quote, 
-  Sparkles, 
   Target, 
-  Layers, 
-  Cpu, 
   BookOpen,
   Code2,
   Users 
@@ -20,17 +17,11 @@ export default function AboutSection() {
       
       {/* Section Header */}
       <div className="mb-16">
-        <div className="flex items-center gap-2 mb-2.5">
-          <span className="w-5 h-px bg-[var(--primary)]" />
-          <span className="font-caps text-xs tracking-widest text-[var(--primary)] font-semibold">
-            DEVELOPER MANIFESTO
-          </span>
-        </div>
         <h2 className="font-display text-3xl md:text-5xl font-extrabold text-[var(--text-main)] mb-3 tracking-tight">
-          How I Learn & Build
+          About me
         </h2>
         <p className="font-sans text-sm md:text-base text-[var(--text-muted)] max-w-2xl leading-relaxed">
-          My engineering mindset is rooted in curiosity, consistent problem solving, and learning by building real-world projects.
+          I study Computer Science at KIET. Outside class, I build software and practice algorithms.
         </p>
       </div>
 
@@ -44,15 +35,12 @@ export default function AboutSection() {
               <BookOpen size={18} />
             </div>
             <h3 className="font-display text-lg font-bold text-[var(--text-main)]">
-              Continuous Learning
+              What I’m learning
             </h3>
             <p className="font-sans text-xs md:text-sm text-[var(--text-muted)] leading-relaxed">
-              Actively mastering modern software engineering patterns, generative AI toolkits, and computer science fundamentals beyond the classroom.
+              I’m exploring how machine learning models fit into the software people use.
             </p>
           </div>
-          <span className="font-caps text-[9px] text-[var(--text-dim)] tracking-wider uppercase mt-5 font-semibold">
-            PILLAR 01 &bull; CURIOSITY
-          </span>
         </div>
 
         {/* Pillar 2 */}
@@ -62,15 +50,12 @@ export default function AboutSection() {
               <Code2 size={18} />
             </div>
             <h3 className="font-display text-lg font-bold text-[var(--text-main)]">
-              Hands-On Building
+              What I build
             </h3>
             <p className="font-sans text-xs md:text-sm text-[var(--text-muted)] leading-relaxed">
-              Believing that the best way to understand an API, database, or ML model is to design, write, and deploy working applications end-to-end.
+              I build web apps end to end, from the interface to the API and database.
             </p>
           </div>
-          <span className="font-caps text-[9px] text-[var(--text-dim)] tracking-wider uppercase mt-5 font-semibold">
-            PILLAR 02 &bull; EXECUTION
-          </span>
         </div>
 
         {/* Pillar 3 */}
@@ -80,15 +65,12 @@ export default function AboutSection() {
               <Target size={18} />
             </div>
             <h3 className="font-display text-lg font-bold text-[var(--text-main)]">
-              Core Problem Solving
+              How I practice
             </h3>
             <p className="font-sans text-xs md:text-sm text-[var(--text-muted)] leading-relaxed">
-              Practicing data structures and algorithms consistently on LeetCode to develop strong algorithmic intuition and write clean, optimal code.
+              I work through data structures and algorithm problems on LeetCode.
             </p>
           </div>
-          <span className="font-caps text-[9px] text-[var(--text-dim)] tracking-wider uppercase mt-5 font-semibold">
-            PILLAR 03 &bull; RIGOR
-          </span>
         </div>
 
       </div>
@@ -98,16 +80,10 @@ export default function AboutSection() {
         <div className="glass-panel p-6 md:p-8 rounded-3xl border border-[var(--border-color)] mb-16">
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3.5 mb-5">
             <div>
-              <span className="font-caps text-[10px] text-[var(--primary)] tracking-wider uppercase block mb-1 font-bold">
-                INTERNSHIP OPPORTUNITIES
-              </span>
               <h3 className="font-display text-lg md:text-xl font-bold text-[var(--text-main)]">
-                Roles & Positions I am Seeking
+                Roles I’m interested in
               </h3>
             </div>
-            <span className="font-sans text-xs text-emerald-400 bg-emerald-400/10 px-3 py-1 rounded-full border border-emerald-400/20 font-semibold">
-              Available for Summer / Fall Internships
-            </span>
           </div>
 
           <div className="flex flex-wrap gap-2.5">

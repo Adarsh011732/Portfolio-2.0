@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import { MongoClient } from 'mongodb';
+import { getSessionSecret } from './security.js';
 
 let cachedClient = null;
 let cachedDb = null;
@@ -77,31 +79,35 @@ export async function savePortfolio(data) {
 
 // ─── OTP Management ─────────────────────────────────────────
 
-export async function getActiveOtp() {
-  const { db } = await connectToDatabase();
-  const doc = await db.collection('auth').findOne({ _type: 'otp' });
-  if (doc && (Date.now() - new Date(doc.createdAt).getTime() < 5 * 60 * 1000)) {
-    return doc.code;
-  }
-  // Expired or not found
-  if (doc) {
-    await db.collection('auth').deleteOne({ _type: 'otp' });
-  }
-  return null;
+const OWNER_OTP_ID = 'owner-otp';
+const OTP_TTL_MS = 5 * 60 * 1000;
+
+function hashOtp(code) {
+  return crypto.createHmac('sha256', getSessionSecret()).update(`owner-otp:${code}`).digest('hex');
 }
 
 export async function setActiveOtp(code) {
   const { db } = await connectToDatabase();
   await db.collection('auth').updateOne(
-    { _type: 'otp' },
-    { $set: { _type: 'otp', code, createdAt: new Date().toISOString() } },
+    { _id: OWNER_OTP_ID },
+    { $set: { codeHash: hashOtp(code), expiresAt: new Date(Date.now() + OTP_TTL_MS) } },
     { upsert: true }
   );
 }
 
-export async function deleteActiveOtp() {
+export async function consumeActiveOtp(code) {
   const { db } = await connectToDatabase();
-  await db.collection('auth').deleteOne({ _type: 'otp' });
+  const consumed = await db.collection('auth').findOneAndDelete({
+    _id: OWNER_OTP_ID,
+    codeHash: hashOtp(code),
+    expiresAt: { $gt: new Date() }
+  });
+  return Boolean(consumed);
+}
+
+export async function discardActiveOtp(code) {
+  const { db } = await connectToDatabase();
+  await db.collection('auth').deleteOne({ _id: OWNER_OTP_ID, codeHash: hashOtp(code) });
 }
 
 // ─── Passkey Management ─────────────────────────────────────
@@ -147,19 +153,38 @@ export function setCachedData(key, data) {
 
 // ─── Rate Limiting (MongoDB-backed, serverless safe) ────────
 
-export async function getRateLimit(key) {
-  const { db } = await connectToDatabase();
-  const doc = await db.collection('rate_limits').findOne({ _id: key });
-  return doc ? { count: doc.count, windowStart: doc.windowStart } : null;
-}
+let ensureRateLimitTtl;
 
-export async function setRateLimit(key, state) {
+export async function takeRateLimit(key, { max, windowMs }) {
   const { db } = await connectToDatabase();
-  await db.collection('rate_limits').updateOne(
-    { _id: key },
-    { $set: { count: state.count, windowStart: state.windowStart } },
-    { upsert: true }
-  );
+  const collection = db.collection('rate_limits');
+  ensureRateLimitTtl ??= collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+    .catch(error => console.warn('[Rate limits] Automatic cleanup unavailable:', error.code));
+  await ensureRateLimitTtl;
+
+  const now = Date.now();
+  const expired = { $lte: [{ $ifNull: ['$windowStart', 0] }, now - windowMs] };
+  const update = [
+    { $set: {
+      windowStart: { $cond: [expired, now, '$windowStart'] },
+      count: { $cond: [expired, 1, { $min: [{ $add: [{ $ifNull: ['$count', 0] }, 1] }, max + 1] }] }
+    } },
+    { $set: { expiresAt: { $toDate: { $add: ['$windowStart', windowMs] } } } }
+  ];
+  const select = { _id: key };
+  const options = { returnDocument: 'after', upsert: true };
+  let state;
+  try {
+    state = await collection.findOneAndUpdate(select, update, options);
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    state = await collection.findOneAndUpdate(select, update, options);
+  }
+
+  return {
+    allowed: state.count <= max,
+    retryAfterMs: Math.max(0, state.windowStart + windowMs - now)
+  };
 }
 
 export async function clearRateLimit(key) {

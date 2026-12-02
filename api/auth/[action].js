@@ -1,29 +1,23 @@
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
-import { handleCors, readBody, json } from '../_lib/cors.js';
+import { handleCors, json } from '../_lib/cors.js';
 import {
-  getActiveOtp, setActiveOtp, deleteActiveOtp, setStoredPasskey,
-  getRateLimit, setRateLimit, clearRateLimit
+  consumeActiveOtp, setActiveOtp, discardActiveOtp, setStoredPasskey,
+  takeRateLimit, clearRateLimit
 } from '../_lib/db.js';
 import {
-  isValidOtp, safeCompareOtp, evaluateRateLimit,
+  isValidOtp, SESSION_TTL_MS, clearSessionCookies, readJson, RequestBodyError,
   issueSessionCookies, requireOwnerSession, isValidEmail
 } from '../_lib/security.js';
 
 const OTP_SEND_LIMITS = { max: 3, windowMs: 15 * 60 * 1000 };
 const OTP_FAIL_LIMITS = { max: 5, windowMs: 15 * 60 * 1000 };
-const SESSION_TTL_SECONDS = 8 * 3600;
-
-async function applyRateLimit(key, limits) {
-  const state = await getRateLimit(key);
-  const result = evaluateRateLimit(state, limits);
-  await setRateLimit(key, result.state);
-  return result;
-}
+const SESSION_TTL_SECONDS = SESSION_TTL_MS / 1000;
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;
 
+  res.setHeader('Cache-Control', 'no-store');
   const action = req.query?.action || req.url.split('/').pop().split('?')[0];
 
   if (req.method !== 'POST') {
@@ -31,10 +25,17 @@ export default async function handler(req, res) {
     return;
   }
 
+  if (action === 'logout') {
+    if (!requireOwnerSession(req, res)) return;
+    clearSessionCookies(res);
+    json(res, 200, { success: true });
+    return;
+  }
+
   // ------------------------------------------------------------------ send-otp
   if (action === 'send-otp') {
     try {
-      const limit = await applyRateLimit('otp_send', OTP_SEND_LIMITS);
+      const limit = await takeRateLimit('otp_send', OTP_SEND_LIMITS);
       if (!limit.allowed) {
         json(res, 429, { success: false, error: 'Too many OTP requests. Please wait a few minutes before requesting another code.' });
         return;
@@ -57,7 +58,6 @@ export default async function handler(req, res) {
       }
 
       const otp = crypto.randomInt(100000, 1000000).toString();
-      await deleteActiveOtp(); // invalidate any previous code first
       await setActiveOtp(otp);
 
       try {
@@ -69,7 +69,7 @@ export default async function handler(req, res) {
         await transporter.sendMail({
           from: `"Adarsh Portfolio Security" <${emailUser}>`,
           to: destination,
-          subject: `🔐 Your Owner Login Verification OTP: ${otp}`,
+          subject: 'Your portfolio sign-in code',
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
               <h2 style="color: #4338ca; margin-top: 0;">Portfolio Owner Verification</h2>
@@ -91,11 +91,12 @@ export default async function handler(req, res) {
 
         json(res, 200, {
           success: true,
-          message: `A 6-digit verification code has been dispatched to ${destination}.`,
+          message: "Check your email for the sign-in code.",
           expiresInSeconds: 300
         });
       } catch (err) {
-        console.error('[Nodemailer] OTP delivery failed:', err.message);
+        await discardActiveOtp(otp).catch(() => {});
+        console.error('[Nodemailer] OTP delivery failed:', err.code || err.name);
         json(res, 503, { success: false, error: 'Could not deliver the verification email right now. Please try again shortly.' });
       }
     } catch (e) {
@@ -109,10 +110,10 @@ export default async function handler(req, res) {
   if (action === 'verify-otp') {
     let payload = {};
     try {
-      const body = await readBody(req, 16 * 1024);
-      payload = JSON.parse(body || '{}');
-    } catch {
-      json(res, 400, { success: false, error: 'Invalid request payload.' });
+      payload = await readJson(req, 16 * 1024);
+    } catch (error) {
+      const status = error instanceof RequestBodyError ? error.statusCode : 400;
+      json(res, status, { success: false, error: 'Invalid request payload.' });
       return;
     }
 
@@ -127,28 +128,25 @@ export default async function handler(req, res) {
     }
 
     try {
-      const failLimit = await applyRateLimit('otp_fail', OTP_FAIL_LIMITS);
+      const failLimit = await takeRateLimit('otp_fail', OTP_FAIL_LIMITS);
       if (!failLimit.allowed) {
         json(res, 429, { success: false, error: 'Too many failed attempts. Please request a new code and try again.' });
         return;
       }
 
-      const validOtp = await getActiveOtp();
-      if (!validOtp || !safeCompareOtp(submittedCode, validOtp)) {
+      if (!await consumeActiveOtp(submittedCode)) {
         json(res, 401, { success: false, error: 'Invalid or expired verification code. Please try again.' });
         return;
       }
 
-      await deleteActiveOtp();
       await clearRateLimit('otp_fail');
 
       // Mint a real server-side session: HttpOnly HMAC cookie + CSRF pair
-      const { token, csrf } = issueSessionCookies(res, { secure: true }); // serverless is always HTTPS
+      const { csrf } = issueSessionCookies(res, { secure: true }); // serverless is always HTTPS
 
       json(res, 200, {
         success: true,
         authenticated: true,
-        token,
         csrfToken: csrf,
         expiresIn: SESSION_TTL_SECONDS,
         message: 'Authentication successful. Welcome back!'
@@ -168,16 +166,16 @@ export default async function handler(req, res) {
 
     let payload = {};
     try {
-      const body = await readBody(req, 16 * 1024);
-      payload = JSON.parse(body || '{}');
-    } catch {
-      json(res, 400, { success: false, error: 'Invalid request payload.' });
+      payload = await readJson(req, 16 * 1024);
+    } catch (error) {
+      const status = error instanceof RequestBodyError ? error.statusCode : 400;
+      json(res, status, { success: false, error: 'Invalid request payload.' });
       return;
     }
 
     const newPasskey = String(payload.newPasskey ?? '').trim();
-    if (newPasskey.length < 8) {
-      json(res, 400, { success: false, error: 'New passkey must be at least 8 characters.' });
+    if (newPasskey.length < 8 || newPasskey.length > 256) {
+      json(res, 400, { success: false, error: 'Use a passkey between 8 and 256 characters.' });
       return;
     }
 

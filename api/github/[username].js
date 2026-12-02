@@ -1,6 +1,6 @@
 import { handleCors, json } from '../_lib/cors.js';
 import { getCachedData, setCachedData } from '../_lib/db.js';
-import { validateUsername } from '../_lib/security.js';
+import { hasOwnerSession, validateUsername } from '../_lib/security.js';
 
 // ---------------------------------------------------------------------------
 // Real Language Analytics: aggregate GitHub's per-repo language byte counts
@@ -41,7 +41,7 @@ async function aggregateRepoLanguages(owner, repos) {
       try {
         const r = await fetch(
           `https://api.github.com/repos/${owner}/${repo.name}/languages`,
-          { headers: githubApiHeaders() }
+          { headers: githubApiHeaders(), signal: AbortSignal.timeout(8000) }
         );
         if (!r.ok) return {};
         return await r.json();
@@ -71,6 +71,9 @@ async function aggregateRepoLanguages(owner, repos) {
     breakdown.push({ name: 'Other', bytes: restBytes, percentage: Math.round((restBytes / totalBytes) * 1000) / 10 });
   }
 
+  if (languageCache.size >= 500 && !languageCache.has(cacheKey)) {
+    languageCache.delete(languageCache.keys().next().value);
+  }
   languageCache.set(cacheKey, { data: breakdown, timestamp: Date.now() });
   return breakdown;
 }
@@ -80,17 +83,17 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') { json(res, 405, { error: 'Method not allowed' }); return; }
 
   try {
-    const { username } = req.query;
+    const username = validateUsername(req.query?.username);
     // Block path-segment / URL injection into upstream API calls
-    if (!validateUsername(username)) {
+    if (!username) {
       json(res, 400, { error: 'Invalid username.' });
       return;
     }
-    const forceRefresh = req.query.refresh === 'true';
+    const forceRefresh = req.query.refresh === 'true' && hasOwnerSession(req);
     const data = await fetchGitHubProfileAndRepos(username, forceRefresh);
     json(res, 200, data);
   } catch (e) {
-    json(res, 500, { error: e.message });
+    json(res, 502, { error: 'GitHub profile data is unavailable right now.' });
   }
 }
 

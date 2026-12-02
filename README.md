@@ -1,6 +1,6 @@
 # Adarsh's Developer Portfolio & Interactive Terminal
 
-A high-performance, responsive personal portfolio with live platform sync (GitHub, LeetCode, Codeforces, Codolio), 3D graphics, resume intelligence parser, and owner administration security.
+A personal portfolio with project listings, coding profiles, an animated hero, and owner tools for managing the site.
 
 ---
 
@@ -108,6 +108,7 @@ This repository is pre-configured with `vercel.json` and a serverless `api/` dir
 3. **Build Command**: `npm install`
 4. **Start Command**: `npm start`
 5. **Environment Variables**:
+   - `NODE_ENV=production`
    - `PORT`: `3001`
     - `SESSION_SECRET`: **Required** — long random string (min 32 chars)
     - `FRONTEND_URL`: Your deployed frontend URL (exact origin — never `*`)
@@ -127,9 +128,11 @@ This repository is pre-configured with `vercel.json` and a serverless `api/` dir
 
 - All `.env`, `.env.*`, and secret credential files across root, `frontend/`, and `backend/` are strictly excluded from git via [.gitignore](.gitignore).
 - **OTP-only owner authentication**: login requires a single-use, 5-minute email OTP. The legacy master-PIN path (a brute-forceable shared secret) has been removed entirely.
-- **Server-side sessions**: successful OTP verification mints an HMAC-signed, HttpOnly, Secure, SameSite cookie plus a double-submit CSRF token. All mutating endpoints (`POST /api/portfolio`, certification updates, passkey management) require this session — visitors can never write data.
+- **Owner sessions** use an HMAC-signed HttpOnly session cookie and a CSRF token bound to that session. Locking owner mode clears both browser cookies. Owners with a cookie issued by an older deployment must sign in again after the update.
 - **Payload sanitization**: every portfolio write is whitelisted to the documented schema, length-capped, and deep-sanitized (dangerous `javascript:`/`data:` URLs are stripped) on both the server and the client, killing mass-assignment and stored-XSS vectors.
-- **Rate limiting**: OTP requests (3/15 min), failed verifications (5/15 min → lockout), contact form (5/hour/IP), and resume parsing (10/hour/IP) are all throttled.
+- **Rate limits** cover sign-in, contact messages, and résumé parsing. Vercel uses atomic MongoDB updates and expires old rate-limit records. The standalone server applies limits in process.
 - **Strict CORS**: same-origin by default; wildcard origins are never combined with credentials.
 - **Security headers**: CSP, HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Cross-Origin-Opener-Policy` are applied to every response via `vercel.json`.
+- **Résumé uploads** require owner sign-in. Use PDF, plain text, or the portfolio JSON format. PDF requests are capped at 3 MB and the first 20 pages.
+- **Local sign-in** prints a code only when running the standalone backend in development with email delivery unavailable. Production requires configured email delivery.
 - Run the regression suite any time: `node tests/security.test.mjs`.

@@ -1,7 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { normalizeTechName } from './githubService';
-import { getApiUrl } from './apiConfig';
+import { apiFetch } from './apiConfig';
 
 // Set worker path from bundled Vite asset (100% version matched & CORS free)
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -10,8 +10,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
  * Extract raw text from PDF ArrayBuffer
  */
 export async function extractTextFromPDF(arrayBuffer) {
+  let loadingTask;
   try {
-    const loadingTask = pdfjsLib.getDocument({
+    loadingTask = pdfjsLib.getDocument({
       data: new Uint8Array(arrayBuffer),
       useSystemFonts: true,
       isEvalSupported: false
@@ -19,7 +20,7 @@ export async function extractTextFromPDF(arrayBuffer) {
     const pdf = await loadingTask.promise;
     let fullText = '';
 
-    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    for (let pageNum = 1; pageNum <= Math.min(pdf.numPages, 20) && fullText.length < 200 * 1024; pageNum++) {
       const page = await pdf.getPage(pageNum);
       const textContent = await page.getTextContent();
       
@@ -45,12 +46,14 @@ export async function extractTextFromPDF(arrayBuffer) {
     }
 
     if (fullText.trim().length > 20) {
-      return fullText;
+      return fullText.slice(0, 200 * 1024);
     }
     throw new Error("PDF text content is empty or scanned.");
   } catch (error) {
     console.warn("PDF extraction notice:", error.message || error);
-    throw new Error("Unable to parse PDF directly in browser. Backend fallback will process document.");
+    throw new Error("Unable to read this PDF in the browser.");
+  } finally {
+    await loadingTask?.destroy().catch(() => {});
   }
 }
 
@@ -65,7 +68,7 @@ export async function parseResumeWithAPI(rawText) {
 
   // 1. Try Backend API first
   try {
-    const res = await fetch(getApiUrl('/api/ai/parse-resume'), {
+    const res = await apiFetch('/api/ai/parse-resume', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: rawText })
@@ -78,19 +81,7 @@ export async function parseResumeWithAPI(rawText) {
     console.warn("Backend resume parse notice:", e.message);
   }
 
-  // 2. Direct port 3001 fallback
-  try {
-    const directRes = await fetch('http://localhost:3001/api/ai/parse-resume', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: rawText })
-    });
-    if (directRes.ok) {
-      return await directRes.json();
-    }
-  } catch (e) {}
-
-  // 3. Local NLP Fallback
+  // Text parsing can also run locally when the API is unavailable.
   return extractProfileFromText(rawText);
 }
 

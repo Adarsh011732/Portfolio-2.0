@@ -221,6 +221,9 @@ export function PortfolioProvider({ children }) {
   const setIsOwnerMode = (val) => {
     setIsOwnerModeState(val);
     if (!val) {
+      if (isOwnerMode) {
+        void apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      }
       setIsCertificateModalOpenState(false);
       setIsAdminOpen(false);
       setIsAddProjectModalOpen(false);
@@ -230,6 +233,7 @@ export function PortfolioProvider({ children }) {
       try {
         sessionStorage.removeItem('portfolio_owner_mode');
         sessionStorage.removeItem('portfolio_owner_expires');
+        sessionStorage.removeItem('portfolio_owner_csrf');
         localStorage.removeItem('portfolio_owner_mode');
       } catch (e) { }
     } else {
@@ -257,10 +261,12 @@ export function PortfolioProvider({ children }) {
     if (!isOwnerMode) return;
 
     let timeoutId;
+    let lastReset = 0;
 
     const resetInactivityTimer = () => {
       clearTimeout(timeoutId);
-      const newExpiresAt = Date.now() + OWNER_SESSION_TIMEOUT_MS;
+      lastReset = Date.now();
+      const newExpiresAt = lastReset + OWNER_SESSION_TIMEOUT_MS;
       try {
         sessionStorage.setItem('portfolio_owner_expires', String(newExpiresAt));
       } catch (e) { }
@@ -274,7 +280,9 @@ export function PortfolioProvider({ children }) {
     resetInactivityTimer();
 
     const activityEvents = ['mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
-    const handleActivity = () => resetInactivityTimer();
+    const handleActivity = () => {
+      if (Date.now() - lastReset >= 1000) resetInactivityTimer();
+    };
 
     activityEvents.forEach(evt => window.addEventListener(evt, handleActivity, { passive: true }));
 

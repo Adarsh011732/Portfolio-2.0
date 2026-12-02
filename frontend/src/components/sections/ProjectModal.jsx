@@ -119,7 +119,7 @@ export default function ProjectModal() {
                   src={selectedProject.liveUrl} 
                   title={selectedProject.title} 
                   className="w-full h-full border-0"
-                  sandbox="allow-scripts allow-same-origin"
+                  sandbox="allow-scripts" referrerPolicy="no-referrer"
                 />
               </div>
             ) : (
@@ -198,7 +198,7 @@ export default function ProjectModal() {
                   "Automated validation and responsive interface"
                 ]).map((arch, i) => (
                   <li key={i} className="flex items-start gap-2 text-xs text-[var(--text-muted)]">
-                    <CheckCircle2 size={14} className="text-emerald-400 shrink-0 mt-0.5" />
+                    <CheckCircle2 size={14} className="text-[var(--text-muted)] shrink-0 mt-0.5" />
                     <span>{arch}</span>
                   </li>
                 ))}

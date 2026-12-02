@@ -65,28 +65,8 @@ export function handleCors(req, res) {
   }
 
   res._securityHeaders = corsHeaders;
+  for (const [name, value] of Object.entries(corsHeaders)) res.setHeader?.(name, value);
   return false;
-}
-
-/**
- * Read the full request body as a string, rejecting oversized payloads.
- */
-export function readBody(req, maxBytes = 512 * 1024) {
-  return new Promise((resolve, reject) => {
-    let body = '';
-    let size = 0;
-    req.on('data', chunk => {
-      size += chunk.length;
-      if (size > maxBytes) {
-        req.destroy();
-        reject(new Error('Payload too large'));
-        return;
-      }
-      body += chunk;
-    });
-    req.on('end', () => resolve(body));
-    req.on('error', reject);
-  });
 }
 
 /**

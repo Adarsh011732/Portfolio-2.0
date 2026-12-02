@@ -20,6 +20,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
+import { Readable } from 'node:stream';
 
 import {
   escapeHtml,
@@ -27,6 +28,9 @@ import {
   sanitizePortfolioPayload,
   createSessionToken,
   verifySessionToken,
+  requireOwnerSession,
+  issueSessionCookies,
+  readJson,
   getSessionSecret,
   generateCsrfToken,
   parseCookies,
@@ -148,6 +152,33 @@ await test('CSRF double-submit: only exact cookie/header pairs pass', () => {
   assert.strictEqual(verifyCsrfDoubleSubmit({ cookies, headerToken: token + 'a' }), false);
   assert.strictEqual(verifyCsrfDoubleSubmit({ cookies: {}, headerToken: token }), false);
   assert.strictEqual(verifyCsrfDoubleSubmit({ cookies, headerToken: null }), false);
+});
+
+await test('owner session accepts only the CSRF token issued with that session', () => {
+  const headers = new Map();
+  const response = {
+    setHeader(name, value) { headers.set(name, value); },
+    end() {}
+  };
+  const { csrf } = issueSessionCookies(response, { secure: false });
+  const [sessionCookie, csrfCookie] = headers.get('Set-Cookie').map(value => value.split(';')[0]);
+  assert.equal(requireOwnerSession({
+    headers: { cookie: `${sessionCookie}; ${csrfCookie}`, 'x-portfolio-csrf': csrf }
+  }, response), true);
+  const differentToken = generateCsrfToken();
+  assert.equal(requireOwnerSession({
+    headers: { cookie: `${sessionCookie}; ${CSRF_COOKIE_NAME}=${differentToken}`, 'x-portfolio-csrf': differentToken }
+  }, response), false);
+  assert.equal(response.statusCode, 403);
+});
+
+await test('bounded JSON preserves UTF-8 and returns clear client errors', async () => {
+  const data = Buffer.from('{"name":"Résumé"}');
+  const split = data.indexOf(Buffer.from('é')) + 1;
+  const request = parts => Object.assign(Readable.from(parts), { headers: {} });
+  assert.deepEqual(await readJson(request([data.subarray(0, split), data.subarray(split)]), 128), { name: 'Résumé' });
+  await assert.rejects(readJson(request([data]), 4), { statusCode: 413 });
+  await assert.rejects(readJson(request([Buffer.from('[]')]), 128), { statusCode: 400 });
 });
 
 await test('rate-limit window logic: allows up to max, blocks after, resets on new window', () => {
@@ -353,6 +384,11 @@ async function runIntegration() {
         }
       });
 
+      await test('resume parsing requires owner authentication', async () => {
+        const r = await postJson('/api/ai/parse-resume', { text: 'Example resume text' });
+        assert.equal(r.status, 401);
+      });
+
       await test('verify-otp malformed code -> 400 (no attempt budget consumed)', async () => {
         const r = await postJson('/api/auth/verify-otp', { code: 'abc' });
         assert.strictEqual(r.status, 400);
@@ -388,10 +424,10 @@ async function runIntegration() {
       await test('full happy path: stdout OTP -> verify -> HttpOnly session cookie + CSRF minted', async () => {
         const otp = await waitForOtp();
         const r = await postJson('/api/auth/verify-otp', { code: otp });
-        assert.strictEqual(r.status, 200, `verify failed for OTP ${otp}`);
+        assert.strictEqual(r.status, 200, 'verify failed for the fixture OTP');
         const body = await r.json();
         assert.strictEqual(body.authenticated, true);
-        assert.ok(body.token && body.token.length > 20, 'fake owner_token returned');
+        assert.equal(Object.hasOwn(body, 'token'), false, 'session credential returned in JSON');
         assert.ok(body.csrfToken, 'csrfToken missing');
 
         const setCookies = r.headers.getSetCookie();

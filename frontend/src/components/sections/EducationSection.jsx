@@ -227,7 +227,7 @@ export default function EducationSection() {
                             {cert.name}
                           </h4>
                           {isDrive && (
-                            <span className="text-[9px] font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 font-semibold shrink-0">
+                            <span className="text-[9px] font-mono text-[var(--text-muted)] bg-white/5 px-1.5 py-0.5 rounded border border-[var(--border-color)] font-semibold shrink-0">
                               Drive
                             </span>
                           )}

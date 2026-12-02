@@ -97,6 +97,16 @@ export default function ActivityHeatmap({
 
   // Color Theme definitions
   const themeStyles = {
+    neutral: {
+      0: 'bg-neutral-900 border border-neutral-800',
+      1: 'bg-neutral-700 border border-neutral-600',
+      2: 'bg-neutral-500 border border-neutral-400',
+      3: 'bg-neutral-300 border border-neutral-200',
+      4: 'bg-neutral-100 border border-white',
+      legend: ['bg-neutral-900', 'bg-neutral-700', 'bg-neutral-500', 'bg-neutral-300', 'bg-neutral-100'],
+      textAccent: 'text-[var(--text-main)]',
+      badgeBg: 'bg-white/5 text-[var(--text-muted)] border-white/10'
+    },
     // LeetCode signature Amber / Orange theme
     amber: {
       0: 'bg-[var(--bg-surface-high)]/80 border border-white/5',

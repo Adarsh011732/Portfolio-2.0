@@ -1,6 +1,5 @@
-import React from 'react';
-import { PortfolioProvider } from './context/PortfolioContext';
-import FloatingTechBackground from './components/canvas/FloatingTechBackground';
+import { lazy, Suspense } from 'react';
+import { PortfolioProvider, usePortfolio } from './context/PortfolioContext';
 import Toast from './components/common/Toast';
 import Navbar from './components/layout/Navbar';
 import HeroSection from './components/sections/HeroSection';
@@ -14,7 +13,6 @@ import Footer from './components/layout/Footer';
 
 // Modals
 import ProjectModal from './components/sections/ProjectModal';
-import ResumeUploadModal from './components/ai/ResumeUploadModal';
 import AdminPortalModal from './components/admin/AdminPortalModal';
 import AddProjectModal from './components/admin/AddProjectModal';
 import GitHubSyncModal from './components/admin/GitHubSyncModal';
@@ -24,20 +22,20 @@ import CodingPlatformsModal from './components/admin/CodingPlatformsModal';
 import CertificateModal from './components/admin/CertificateModal';
 import OwnerAuthModal from './components/admin/OwnerAuthModal';
 
+const ResumeUploadModal = lazy(() => import('./components/ai/ResumeUploadModal'));
+
 function PortfolioApp() {
+  const { isResumeModalOpen } = usePortfolio();
   return (
     <div className="relative min-h-screen flex flex-col bg-transparent text-[var(--text-main)] overflow-x-hidden selection:bg-[var(--primary)]/30 selection:text-[var(--primary)]">
-      {/* 3D Real-time Floating Tech Logos & Particle Atmosphere */}
-      <FloatingTechBackground />
-
       {/* Top Navbar */}
       <Navbar />
 
       {/* Main Sections */}
       <main className="flex-grow relative z-10">
         <HeroSection />
-        <CodingStatsSection />
         <ProjectsSection />
+        <CodingStatsSection />
         <SkillsSection />
         <EducationSection />
         <AboutSection />
@@ -51,7 +49,11 @@ function PortfolioApp() {
 
       {/* Dedicated Standalone Modals */}
       <ProjectModal />
-      <ResumeUploadModal />
+      {isResumeModalOpen && (
+        <Suspense fallback={null}>
+          <ResumeUploadModal />
+        </Suspense>
+      )}
       <AdminPortalModal />
       <AddProjectModal />
       <GitHubSyncModal />

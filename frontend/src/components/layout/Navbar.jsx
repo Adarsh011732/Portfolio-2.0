@@ -27,10 +27,16 @@ export default function Navbar() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   useEffect(() => {
+    let scrolled = window.scrollY > 20;
+    setIsScrolled(scrolled);
     const handleScroll = () => {
-      setIsScrolled(window.scrollY > 20);
+      const next = window.scrollY > 20;
+      if (next !== scrolled) {
+        scrolled = next;
+        setIsScrolled(next);
+      }
     };
-    window.addEventListener('scroll', handleScroll);
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
@@ -48,23 +54,19 @@ export default function Navbar() {
           onClick={() => document.getElementById('hero')?.scrollIntoView({ behavior: 'smooth' })}
           className="flex items-center gap-2.5 group shrink-0 cursor-pointer text-left"
         >
-          <span className="w-2 h-2 rounded-full bg-[var(--primary)] animate-pulse shrink-0" />
+
           <span className="font-display font-extrabold text-sm sm:text-base md:text-lg tracking-tight text-[var(--text-main)] group-hover:text-[var(--primary)] transition-colors whitespace-nowrap">
-            {portfolio.personal.name.toUpperCase()}
-          </span>
-          <span className="text-[9px] font-mono font-bold text-[var(--primary)] px-2 py-0.5 rounded-full bg-[var(--primary)]/10 border border-[var(--primary)]/20 hidden xl:inline-block shrink-0">
-            STUDIO
+            {portfolio.personal.name}
           </span>
         </button>
 
         {/* Desktop Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-5 xl:gap-7 text-xs font-caps tracking-wider text-[var(--text-dim)] font-medium whitespace-nowrap">
-          <button onClick={() => document.getElementById('coding-stats')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">DSA & Coding</button>
-          <button onClick={() => document.getElementById('projects')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">Projects ({portfolio.projects.length})</button>
+        <nav className="hidden lg:flex items-center gap-5 xl:gap-7 text-sm text-[var(--text-muted)] font-medium whitespace-nowrap">
+          <button onClick={() => document.getElementById('projects')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">Projects</button>
+          <button onClick={() => document.getElementById('coding-stats')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">Coding</button>
           <button onClick={() => document.getElementById('skills')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">Skills</button>
-          <button onClick={() => document.getElementById('education')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">Education & Certs</button>
-          <button onClick={() => document.getElementById('about')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">Manifesto</button>
-          <button onClick={() => document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">Contact</button>
+          <button onClick={() => document.getElementById('education')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">Education</button>
+          <button onClick={() => document.getElementById('about')?.scrollIntoView({ behavior: 'smooth' })} className="hover:text-[var(--primary)] transition-colors py-1 cursor-pointer">About</button>
         </nav>
 
         {/* Action Controls */}
@@ -109,16 +111,16 @@ export default function Navbar() {
             onClick={toggleOwnerMode}
             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all text-xs font-mono cursor-pointer ${
               isOwnerMode 
-                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 shadow-sm hover:bg-emerald-500/25' 
+                ? 'bg-white/10 text-[var(--text-main)] border-white/20 hover:bg-white/15'
                 : 'bg-[var(--bg-surface-high)] text-[var(--text-dim)] hover:text-[var(--text-main)] border-white/5'
             }`}
-            title={isOwnerMode ? "Owner Mode Active (Auto-locks on 15m idle or tab close) — Click to Lock Immediately" : "Click to switch to Owner Mode (Requires Passkey or OTP)"}
+            title={isOwnerMode ? "Owner Mode Active (Auto-locks on 15m idle or tab close) — Click to Lock Immediately" : "Sign in as owner"}
           >
-            <Lock size={12} className={isOwnerMode ? "text-emerald-400" : "text-[var(--text-dim)]"} />
+            <Lock size={12} className={isOwnerMode ? "text-[var(--text-main)]" : "text-[var(--text-dim)]"} />
             <span className="text-[11px] font-semibold hidden sm:inline">
               {isOwnerMode ? 'Owner: Active' : 'Owner'}
             </span>
-            {isOwnerMode && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+
           </button>
 
           {/* Inquire CTA Button */}
@@ -126,7 +128,7 @@ export default function Navbar() {
             href="#contact"
             className="btn-primary text-xs !py-1.5 !px-4 hidden sm:flex items-center gap-1.5 font-bold"
           >
-            <span>Inquire</span>
+            <span>Contact</span>
             <ArrowRight size={13} />
           </a>
 
@@ -152,7 +154,7 @@ export default function Navbar() {
               }}
               className="py-1.5 border-b border-[var(--border-color)] hover:text-[var(--primary)] text-left cursor-pointer"
             >
-              DSA & Coding
+              Coding
             </button>
             <button 
               onClick={() => {
@@ -161,7 +163,7 @@ export default function Navbar() {
               }}
               className="py-1.5 border-b border-[var(--border-color)] hover:text-[var(--primary)] text-left cursor-pointer"
             >
-              Projects ({portfolio.projects.length})
+              Projects
             </button>
             <button 
               onClick={() => {
@@ -188,7 +190,7 @@ export default function Navbar() {
               }}
               className="py-1.5 border-b border-[var(--border-color)] hover:text-[var(--primary)] text-left cursor-pointer"
             >
-              Manifesto
+              About
             </button>
             <button 
               onClick={() => {
@@ -197,7 +199,7 @@ export default function Navbar() {
               }}
               className="py-1.5 border-b border-[var(--border-color)] hover:text-[var(--primary)] text-left cursor-pointer"
             >
-              Contact & Inquiries
+              Contact
             </button>
           </nav>
 
@@ -239,7 +241,7 @@ export default function Navbar() {
               }}
               className={`px-3 py-1.5 rounded-xl border flex items-center gap-1.5 font-bold ${
                 isOwnerMode 
-                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' 
+                  ? 'bg-white/10 text-[var(--text-main)] border-white/20'
                   : 'bg-[var(--bg-surface-high)] text-[var(--text-main)] border-white/10'
               }`}
             >

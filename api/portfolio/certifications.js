@@ -1,6 +1,6 @@
-import { handleCors, readBody, json } from '../_lib/cors.js';
+import { handleCors, json } from '../_lib/cors.js';
 import { getPortfolio, savePortfolio } from '../_lib/db.js';
-import { requireOwnerSession, sanitizePortfolioPayload } from '../_lib/security.js';
+import { requireOwnerSession, sanitizePortfolioPayload, readJson, RequestBodyError } from '../_lib/security.js';
 
 const MAX_CERTS = 300;
 
@@ -16,8 +16,7 @@ export default async function handler(req, res) {
   if (!requireOwnerSession(req, res)) return;
 
   try {
-    const body = await readBody(req, 128 * 1024);
-    const payload = JSON.parse(body || '{}');
+    const payload = await readJson(req, 128 * 1024);
     const current = (await getPortfolio()) || {};
 
     if (Array.isArray(payload.certifications)) {
@@ -37,9 +36,13 @@ export default async function handler(req, res) {
       json(res, 400, { success: false, error: 'Invalid certifications payload.' });
       return;
     }
-    await savePortfolio(sanitized);
+    await savePortfolio({ certifications: sanitized.certifications });
     json(res, 200, { success: true, certifications: sanitized.certifications });
   } catch (e) {
+    if (e instanceof RequestBodyError) {
+      json(res, e.statusCode, { error: e.message });
+      return;
+    }
     console.error('[api/portfolio/certifications]:', e.message);
     json(res, 500, { success: false, error: 'Failed to update certifications.' });
   }

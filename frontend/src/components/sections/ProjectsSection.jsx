@@ -8,7 +8,7 @@ import {
   Sparkles,
   Layers,
   Code2,
-  FolderPlus,
+
   Trash2
 } from 'lucide-react';
 
@@ -33,7 +33,7 @@ export default function ProjectsSection() {
     }
   };
 
-  const { projects, categories } = portfolio;
+  const { projects, categories, socials } = portfolio;
 
   const filteredProjects = projects.filter(p => {
     if (activeCategory === 'all') return true;
@@ -46,18 +46,9 @@ export default function ProjectsSection() {
       {/* Section Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-12 gap-6">
         <div>
-          <div className="flex items-center gap-2 mb-2.5">
-            <span className="w-5 h-px bg-[var(--primary)]" />
-            <span className="font-caps text-xs tracking-widest text-[var(--primary)] font-semibold">
-              ENGINEERING WORKS
-            </span>
-          </div>
           <h2 className="font-display text-3xl md:text-5xl font-extrabold text-[var(--text-main)] mb-3 tracking-tight">
-            Featured Projects ({projects.length})
+            Projects
           </h2>
-          <p className="font-sans text-sm md:text-base text-[var(--text-muted)] max-w-2xl leading-relaxed">
-            Real-world applications, tools, and open-source repositories with live demo links and GitHub codebases.
-          </p>
         </div>
 
         {/* Action Buttons (Owner Mode Only) */}
@@ -237,22 +228,22 @@ export default function ProjectsSection() {
         </div>
       ) : (
         /* Zero Fake Projects - Clean Empty State */
-        <div className="glass-panel p-10 md:p-16 rounded-3xl border border-[var(--border-color)] text-center max-w-xl mx-auto space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center mx-auto border border-[var(--primary)]/20">
-            <FolderPlus size={26} />
-          </div>
+        <div className="glass-panel p-5 md:p-7 rounded-2xl border border-[var(--border-color)] max-w-xl space-y-3">
           <div>
-            <h3 className="font-display text-xl font-bold text-[var(--text-main)] mb-1">
-              {isOwnerMode ? "No Projects Added Yet" : "Projects Showcase"}
-            </h3>
+            {isOwnerMode && <h3 className="font-display text-lg font-bold mb-1">Add your first project</h3>}
             <p className="font-sans text-xs text-[var(--text-muted)] leading-relaxed">
               {isOwnerMode 
                 ? "Add your real project links or sync public repositories from your GitHub account." 
-                : "Curated software applications and research projects will be showcased here."}
+                : socials.github ? "Browse my public repositories on GitHub." : "Project links will appear here."}
             </p>
           </div>
+          {!isOwnerMode && socials.github && (
+            <a href={socials.github} target="_blank" rel="noopener noreferrer" className="btn-secondary">
+              <Github size={15} /> View GitHub <ArrowUpRight size={14} aria-hidden="true" />
+            </a>
+          )}
           {isOwnerMode && (
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <div className="flex flex-wrap items-center gap-3 pt-2">
               <button
                 onClick={() => setIsAddProjectModalOpen(true)}
                 className="btn-primary text-xs !py-2.5 !px-5 font-bold"

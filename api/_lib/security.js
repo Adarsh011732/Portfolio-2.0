@@ -14,6 +14,7 @@
  */
 
 import crypto from 'crypto';
+import { isIP } from 'node:net';
 
 export const SESSION_COOKIE_NAME = 'portfolio_owner_session';
 export const CSRF_COOKIE_NAME = 'portfolio_owner_csrf';
@@ -103,7 +104,7 @@ function deepSanitize(value, depth, budget) {
     let keys = 0;
     for (const [k, v] of Object.entries(value)) {
       if (keys >= KEYS_PER_OBJECT) break;
-      if (!/^[A-Za-z0-9_-]{1,64}$/.test(k)) continue; // drop hostile/prototype-ish keys
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(k) || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
       out[k] = deepSanitize(v, depth + 1, budget);
       keys++;
     }
@@ -118,7 +119,7 @@ export function sanitizePortfolioPayload(payload) {
   const budget = { count: 0 };
   const out = {};
   for (const key of TOP_LEVEL_KEYS) {
-    if (!(key in payload)) continue;
+    if (!Object.hasOwn(payload, key)) continue;
     let value = deepSanitize(payload[key], 1, budget);
     if (key in ARRAY_CAPS && Array.isArray(value)) value = value.slice(0, ARRAY_CAPS[key]);
     out[key] = value;
@@ -163,6 +164,9 @@ export function getSessionSecret() {
     cachedSecret = fromEnv;
     return cachedSecret;
   }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('A stable SESSION_SECRET of at least 32 characters is required.');
+  }
   if (!warnedAboutSecret) {
     warnedAboutSecret = true;
     console.warn('[SEC] SESSION_SECRET missing or too short (<32 chars). Using an ephemeral in-process secret: sessions do not survive cold starts. Set SESSION_SECRET in your hosting environment variables!');
@@ -180,8 +184,10 @@ export function safeEqualString(a, b) {
   }
 }
 
-export function createSessionToken(ttlMs = SESSION_TTL_MS) {
-  const payloadObj = { sub: 'owner', iat: Date.now(), exp: Date.now() + ttlMs };
+export function createSessionToken(ttlMs = SESSION_TTL_MS, csrf = null) {
+  const now = Date.now();
+  const payloadObj = { sub: 'owner', iat: now, exp: now + ttlMs };
+  if (csrf) payloadObj.csrfHash = hashCsrfToken(csrf);
   const payload = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const signature = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
   return `${payload}.${signature}`;
@@ -193,15 +199,19 @@ export function verifySessionToken(token) {
   if (dot < 1 || dot === token.length - 1) return null;
   const payload = token.slice(0, dot);
   const signature = token.slice(dot + 1);
-  const expected = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
-  if (!safeEqualString(signature, expected)) return null;
   try {
+    const expected = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url');
+    if (!safeEqualString(signature, expected)) return null;
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (!data || data.sub !== 'owner' || typeof data.exp !== 'number' || data.exp < Date.now()) return null;
     return data;
   } catch {
     return null;
   }
+}
+
+function hashCsrfToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 export function generateCsrfToken() {
@@ -212,7 +222,7 @@ export function generateCsrfToken() {
 // 5. COOKIE HELPERS + CSRF DOUBLE-SUBMIT + SESSION GUARD
 // ---------------------------------------------------------------------------
 export function parseCookies(header) {
-  const out = {};
+  const out = Object.create(null);
   if (typeof header !== 'string') return out;
   for (const part of header.split(';')) {
     const eq = part.indexOf('=');
@@ -245,20 +255,34 @@ export function verifyCsrfDoubleSubmit({ cookies, headerToken }) {
 
 /** Issues HttpOnly session + readable CSRF cookie pair on successful auth. */
 export function issueSessionCookies(res, { secure = true } = {}) {
-  const token = createSessionToken();
   const csrf = generateCsrfToken();
+  const token = createSessionToken(SESSION_TTL_MS, csrf);
   const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Set-Cookie', [
-    buildCookieString(SESSION_COOKIE_NAME, token, { maxAgeSec, httpOnly: true, secure, sameSite: 'Lax' }),
-    buildCookieString(CSRF_COOKIE_NAME, csrf, { maxAgeSec, httpOnly: false, secure, sameSite: 'Lax' })
+    buildCookieString(SESSION_COOKIE_NAME, token, { maxAgeSec, httpOnly: true, secure }),
+    buildCookieString(CSRF_COOKIE_NAME, csrf, { maxAgeSec, httpOnly: false, secure })
   ]);
-  return { token, csrf };
+  return { csrf };
+}
+
+export function clearSessionCookies(res, { secure = true } = {}) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Set-Cookie', [
+    buildCookieString(SESSION_COOKIE_NAME, '', { maxAgeSec: 0, httpOnly: true, secure }),
+    buildCookieString(CSRF_COOKIE_NAME, '', { maxAgeSec: 0, httpOnly: false, secure })
+  ]);
 }
 
 /**
  * Gate for every mutating owner endpoint. Returns false (and writes the
  * 401/403 response) when the request is not authenticated.
  */
+export function hasOwnerSession(req) {
+  const cookies = parseCookies(req.headers.cookie || '');
+  return Boolean(verifySessionToken(cookies[SESSION_COOKIE_NAME])?.csrfHash);
+}
+
 export function requireOwnerSession(req, res) {
   const cookies = parseCookies(req.headers.cookie || '');
   const sessionData = verifySessionToken(cookies[SESSION_COOKIE_NAME]);
@@ -269,7 +293,8 @@ export function requireOwnerSession(req, res) {
     return false;
   }
   const headerToken = req.headers[CSRF_HEADER_NAME];
-  if (!verifyCsrfDoubleSubmit({ cookies, headerToken })) {
+  if (!verifyCsrfDoubleSubmit({ cookies, headerToken }) ||
+      !safeEqualString(sessionData.csrfHash, hashCsrfToken(headerToken))) {
     res.statusCode = 403;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ success: false, error: 'CSRF validation failed. Refresh the page and re-verify owner access.' }));
@@ -324,9 +349,58 @@ export function isValidEmail(raw) {
   return typeof raw === 'string' && /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(raw.trim()) && raw.trim().length <= 254;
 }
 
-/** Best-effort client IP for per-IP rate limiting behind Vercel's proxy. */
+/** Read a JSON object with a byte limit and decode UTF-8 only after collecting it. */
+export async function readJson(req, maxBytes) {
+  if (Number(req.headers['content-length']) > maxBytes) {
+    req.resume();
+    throw new RequestBodyError(413, 'Payload too large.');
+  }
+
+  const body = await new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let oversized = false;
+
+    req.on('data', chunk => {
+      if (oversized) return;
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > maxBytes) {
+        oversized = true;
+        chunks.length = 0;
+        reject(new RequestBodyError(413, 'Payload too large.'));
+        return;
+      }
+      chunks.push(bytes);
+    });
+    req.once('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.once('error', reject);
+    req.once('aborted', () => reject(new RequestBodyError(400, 'Request was interrupted.')));
+  });
+
+  try {
+    const payload = JSON.parse(body || '{}');
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('Expected an object');
+    }
+    return payload;
+  } catch {
+    throw new RequestBodyError(400, 'Invalid JSON payload.');
+  }
+}
+
+export class RequestBodyError extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+/** Client IP provided by Vercel's proxy. */
 export function getClientIp(req) {
   const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
-  return 'unknown';
+  const forwardedIp = typeof xff === 'string' ? xff.split(',')[0].trim() : '';
+  if (isIP(forwardedIp)) return forwardedIp;
+  const socketIp = req.socket?.remoteAddress || '';
+  return isIP(socketIp) ? socketIp : 'unknown';
 }

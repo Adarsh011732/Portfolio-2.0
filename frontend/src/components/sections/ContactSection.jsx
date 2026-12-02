@@ -2,16 +2,11 @@ import React, { useState } from 'react';
 import { usePortfolio } from '../../context/PortfolioContext';
 import { getApiUrl } from '../../services/apiConfig';
 import { Github, Linkedin, Twitter, Terminal } from '../common/Icons';
-import confetti from 'canvas-confetti';
 import { 
   Mail, 
   Send, 
   Copy, 
-  Check, 
-  Clock, 
-  Calendar,
-  MessageSquare,
-  Sparkles
+  Check
 } from 'lucide-react';
 
 export default function ContactSection() {
@@ -54,11 +49,10 @@ export default function ContactSection() {
       const data = await res.json().catch(() => ({}));
 
       if (res.ok && (data.success !== false)) {
-        confetti({ particleCount: 90, spread: 60, origin: { y: 0.7 } });
-        showToast(`Thank you, ${formData.name}! Your message has been dispatched to my inbox.`);
+        showToast(`Thanks, ${formData.name}. Your message was sent.`);
         setFormData({ name: '', email: '', subject: '', message: '' });
       } else {
-        throw new Error(data.error || 'Failed to dispatch message');
+        throw new Error(data.error || 'Could not send your message');
       }
     } catch (err) {
       showToast(err.message || "Failed to send message. Please try again.", "error");
@@ -72,18 +66,11 @@ export default function ContactSection() {
       
       {/* Section Header */}
       <div className="mb-16 text-center max-w-3xl mx-auto">
-        <div className="inline-flex items-center gap-2 mb-2.5">
-          <span className="w-5 h-px bg-[var(--primary)]" />
-          <span className="font-caps text-xs tracking-widest text-[var(--primary)] font-semibold">
-            GET IN TOUCH
-          </span>
-          <span className="w-5 h-px bg-[var(--primary)]" />
-        </div>
         <h2 className="font-display text-3xl md:text-5xl font-extrabold text-[var(--text-main)] mb-3 tracking-tight">
-          Initiate an Inquiry
+          Contact
         </h2>
         <p className="font-sans text-sm md:text-base text-[var(--text-muted)] leading-relaxed">
-          Available for staff-level engineering leadership, high-stakes architecture reviews, and venture advisories.
+          I’d be happy to hear about software engineering internships, projects, or collaborations.
         </p>
       </div>
 
@@ -95,11 +82,8 @@ export default function ContactSection() {
           {/* Quick Direct Email Card */}
           <div className="glass-panel p-6 md:p-8 rounded-3xl border border-[var(--border-color)] space-y-5">
             <div>
-              <span className="font-caps text-[10px] text-[var(--primary)] tracking-wider uppercase block mb-1 font-bold">
-                DIRECT INBOX
-              </span>
               <h3 className="font-display text-lg font-bold text-[var(--text-main)]">
-                Email Communication Channel
+                Email
               </h3>
             </div>
 
@@ -116,20 +100,16 @@ export default function ContactSection() {
                 title="Copy Email Address"
                 data-cursor-hover
               >
-                {copiedEmail ? <Check size={15} className="text-emerald-400" /> : <Copy size={15} />}
+                {copiedEmail ? <Check size={15} className="text-[var(--text-main)]" /> : <Copy size={15} />}
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-[var(--text-dim)] font-mono">
-              <Clock size={13} className="text-[var(--primary)]" />
-              <span>Response Time: &lt; 4 Hours</span>
-            </div>
           </div>
 
           {/* Social Profiles Grid */}
           <div className="glass-panel p-6 md:p-8 rounded-3xl border border-[var(--border-color)]">
             <span className="font-caps text-[10px] text-[var(--text-dim)] tracking-wider uppercase block mb-4 font-bold">
-              PROFILES & PROFESSIONAL NETWORKS
+              Find me online
             </span>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -197,22 +177,19 @@ export default function ContactSection() {
           >
             <div>
               <h3 className="font-display text-xl font-bold text-[var(--text-main)] mb-1">
-                Send a Message
+                Send a message
               </h3>
-              <p className="font-sans text-xs text-[var(--text-dim)]">
-                Detail your project requirements, team composition, or role expectations.
-              </p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="font-caps text-[10px] text-[var(--text-muted)] uppercase tracking-wider block mb-1.5 font-bold">
-                  Your Name *
+                <label htmlFor="contact-name" className="font-caps text-[10px] text-[var(--text-muted)] uppercase tracking-wider block mb-1.5 font-bold">
+                  Name *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Elena Rostova"
+                  id="contact-name" autoComplete="name"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   className="w-full px-4 py-3 rounded-2xl bg-[var(--bg-surface-high)] border border-[var(--border-color)] text-xs md:text-sm text-[var(--text-main)] placeholder-[var(--text-dim)] focus:outline-none focus:border-[var(--primary)] transition-colors"
@@ -220,13 +197,13 @@ export default function ContactSection() {
               </div>
 
               <div>
-                <label className="font-caps text-[10px] text-[var(--text-muted)] uppercase tracking-wider block mb-1.5 font-bold">
-                  Email Address *
+                <label htmlFor="contact-email" className="font-caps text-[10px] text-[var(--text-muted)] uppercase tracking-wider block mb-1.5 font-bold">
+                  Email *
                 </label>
                 <input
                   type="email"
                   required
-                  placeholder="elena@company.com"
+                  id="contact-email" autoComplete="email"
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                   className="w-full px-4 py-3 rounded-2xl bg-[var(--bg-surface-high)] border border-[var(--border-color)] text-xs md:text-sm text-[var(--text-main)] placeholder-[var(--text-dim)] focus:outline-none focus:border-[var(--primary)] transition-colors"
@@ -235,12 +212,12 @@ export default function ContactSection() {
             </div>
 
             <div>
-              <label className="font-caps text-[10px] text-[var(--text-muted)] uppercase tracking-wider block mb-1.5 font-bold">
-                Subject / Topic
+              <label htmlFor="contact-subject" className="font-caps text-[10px] text-[var(--text-muted)] uppercase tracking-wider block mb-1.5 font-bold">
+                Subject
               </label>
               <input
                 type="text"
-                placeholder="e.g. Lead AI Architecture / Technical Advisory"
+                id="contact-subject"
                 value={formData.subject}
                 onChange={(e) => setFormData({ ...formData, subject: e.target.value })}
                 className="w-full px-4 py-3 rounded-2xl bg-[var(--bg-surface-high)] border border-[var(--border-color)] text-xs md:text-sm text-[var(--text-main)] placeholder-[var(--text-dim)] focus:outline-none focus:border-[var(--primary)] transition-colors"
@@ -248,13 +225,13 @@ export default function ContactSection() {
             </div>
 
             <div>
-              <label className="font-caps text-[10px] text-[var(--text-muted)] uppercase tracking-wider block mb-1.5 font-bold">
-                Message & Scope *
+              <label htmlFor="contact-message" className="font-caps text-[10px] text-[var(--text-muted)] uppercase tracking-wider block mb-1.5 font-bold">
+                Message *
               </label>
               <textarea
                 required
                 rows={4}
-                placeholder="Describe your technical roadmap, key challenges, or hiring criteria..."
+                id="contact-message"
                 value={formData.message}
                 onChange={(e) => setFormData({ ...formData, message: e.target.value })}
                 className="w-full px-4 py-3 rounded-2xl bg-[var(--bg-surface-high)] border border-[var(--border-color)] text-xs md:text-sm text-[var(--text-main)] placeholder-[var(--text-dim)] focus:outline-none focus:border-[var(--primary)] transition-colors resize-none"
@@ -270,12 +247,12 @@ export default function ContactSection() {
               {isSubmitting ? (
                 <>
                   <span className="w-4 h-4 rounded-full border-2 border-[var(--on-primary)] border-t-transparent animate-spin" />
-                  <span>Transmitting Message...</span>
+                  <span>Sending…</span>
                 </>
               ) : (
                 <>
                   <Send size={14} />
-                  <span>Transmit Inquiry</span>
+                  <span>Send message</span>
                 </>
               )}
             </button>

@@ -8,8 +8,17 @@ import {
   sanitizePortfolioPayload,
   requireOwnerSession,
   issueSessionCookies,
+  clearSessionCookies,
+  getSessionSecret,
+  hasOwnerSession,
   safeCompareOtp,
   isValidOtp,
+  isValidEmail,
+  validateGitName,
+  validateUsername,
+  readJson,
+  RequestBodyError,
+  SESSION_TTL_MS,
   CSRF_HEADER_NAME
 } from './security.js';
 
@@ -106,7 +115,13 @@ function saveStoredPortfolio(data) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    fs.writeFileSync(PORTFOLIO_DATA_PATH, JSON.stringify(data, null, 2), 'utf8');
+    const temporaryFile = path.join(dir, `portfolio-${crypto.randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temporaryFile, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(temporaryFile, PORTFOLIO_DATA_PATH);
+    } finally {
+      fs.rmSync(temporaryFile, { force: true });
+    }
     return true;
   } catch (err) {
     console.error('Error writing portfolio.json:', err);
@@ -127,7 +142,7 @@ function checkLocalRateLimit(key, max, windowMs) {
     rateStore.set(key, { count: 1, windowStart: now });
     return { allowed: true, count: 1 };
   }
-  entry.count += 1;
+  entry.count = Math.min(entry.count + 1, max + 1);
   return { allowed: entry.count <= max, count: entry.count };
 }
 function clearLocalRateLimit(key) {
@@ -144,6 +159,9 @@ function getCachedData(key, forceRefresh = false) {
 }
 
 function setCachedData(key, data) {
+  if (cacheStore.size >= 500 && !cacheStore.has(key)) {
+    cacheStore.delete(cacheStore.keys().next().value);
+  }
   cacheStore.set(key, { data, timestamp: Date.now() });
 }
 
@@ -683,56 +701,28 @@ async function fetchCodolioProfile(username, forceRefresh = false) {
  *             { pdf: "<base64>" } for PDF uploads
  * -------------------------------------------------------------
  */
-// Polyfill DOM globals required by pdfjs-dist inside pdf-parse in Node.js
-if (typeof globalThis.DOMMatrix === 'undefined') {
-  globalThis.DOMMatrix = class DOMMatrix {
-    constructor(init) {
-      this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0;
-      this.m11 = 1; this.m12 = 0; this.m13 = 0; this.m14 = 0;
-      this.m21 = 0; this.m22 = 1; this.m23 = 0; this.m24 = 0;
-      this.m31 = 0; this.m32 = 0; this.m33 = 1; this.m34 = 0;
-      this.m41 = 0; this.m42 = 0; this.m43 = 0; this.m44 = 1;
-      this.is2D = true; this.isIdentity = true;
-      if (Array.isArray(init) && init.length >= 6) {
-        this.a = init[0]; this.b = init[1]; this.c = init[2]; this.d = init[3]; this.e = init[4]; this.f = init[5];
-      }
-    }
-    multiply() { return this; }
-    translate() { return this; }
-    scale() { return this; }
-    rotate() { return this; }
-    inverse() { return this; }
-    transformPoint(p) { return p || { x: 0, y: 0 }; }
-  };
-}
-if (typeof globalThis.Path2D === 'undefined') {
-  globalThis.Path2D = class Path2D {};
-}
-if (typeof globalThis.ImageData === 'undefined') {
-  globalThis.ImageData = class ImageData {};
-}
+const MAX_TEXT_LENGTH = 200 * 1024;
+const MAX_PDF_BYTES = 3 * 1024 * 1024;
 
-async function parsePDFBase64(base64String) {
-  const buffer = Buffer.from(base64String, 'base64');
+async function parsePDFBase64(encoded) {
+  if (typeof encoded !== 'string' || encoded.length > 4 * Math.ceil(MAX_PDF_BYTES / 3)) {
+    throw new RequestBodyError(413, 'PDF uploads must be 3 MB or smaller. You can also paste the text.');
+  }
+
+  const bytes = Buffer.from(encoded, 'base64');
+  if (bytes.length > MAX_PDF_BYTES || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') {
+    throw new RequestBodyError(400, 'Upload a valid PDF or paste the resume text.');
+  }
+
+  const { PDFParse } = await import('pdf-parse');
+  const parser = new PDFParse({ data: bytes, isEvalSupported: false, stopAtErrors: true });
   try {
-    const { PDFParse } = await import('pdf-parse');
-    const parser = new PDFParse({ data: buffer });
-    const textResult = await parser.getText();
+    const result = await parser.getText({ first: 20 });
+    return (result.text || '').slice(0, MAX_TEXT_LENGTH);
+  } catch {
+    throw new RequestBodyError(400, 'Could not read the PDF. Paste the resume text and try again.');
+  } finally {
     await parser.destroy();
-    return textResult.text || '';
-  } catch (err) {
-    console.warn('[PDFParse] Primary parser note:', err.message);
-    const str = buffer.toString('binary');
-    const textChunks = [];
-    const textRegex = /\(([^)]+)\)\s*Tj/g;
-    let match;
-    while ((match = textRegex.exec(str)) !== null) {
-      textChunks.push(match[1]);
-    }
-    if (textChunks.length > 10) {
-      return textChunks.join(' ');
-    }
-    throw err;
   }
 }
 
@@ -1155,12 +1145,33 @@ async function aggregateRepoLanguages(owner, repos) {
 // -------------------------------------------------------------
 // HTTP Server Dispatcher
 // -------------------------------------------------------------
-const server = http.createServer(async (req, res) => {
-  const corsHeaders = buildCorsHeaders(req.headers.origin);
+const isProduction = process.env.NODE_ENV === 'production';
+const OTP_TTL_MS = 5 * 60 * 1000;
+let activeOtp = null;
 
+const profiles = {
+  github: fetchGitHubProfileAndRepos,
+  leetcode: fetchLeetCodeProfile,
+  codeforces: fetchCodeforcesProfile,
+  codolio: fetchCodolioProfile
+};
+
+function sendJson(res, status, data) {
+  res.statusCode = status;
+  res.end(JSON.stringify(data));
+}
+
+function contactField(value, maxLength) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, maxLength);
+}
+
+const server = http.createServer(async (req, res) => {
+  for (const [name, value] of Object.entries(buildCorsHeaders(req.headers.origin))) {
+    res.setHeader(name, value);
+  }
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
-      ...corsHeaders,
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': `Content-Type, ${CSRF_HEADER_NAME}`,
       'Access-Control-Max-Age': '600'
@@ -1169,437 +1180,226 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const parsedUrl = new URL(req.url, `http://localhost:${PORT}`);
-  const pathname = parsedUrl.pathname;
-  const forceRefresh = parsedUrl.searchParams.get('refresh') === 'true';
-
   try {
-    // Healthcheck
-    if (pathname === '/api/health') {
-      res.writeHead(200, corsHeaders);
-      res.end(JSON.stringify({ status: 'ok', time: new Date().toISOString() }));
+    const url = new URL(req.url, 'http://localhost');
+    const { pathname } = url;
+    const method = req.method;
+
+    if (pathname === '/api/health' && method === 'GET') {
+      sendJson(res, 200, { status: 'ok', time: new Date().toISOString() });
       return;
     }
 
-    // Dynamic Portfolio API Endpoint: GET /api/portfolio
-    if (pathname === '/api/portfolio' && req.method === 'GET') {
-      const data = getStoredPortfolio();
-      if (data) {
-        // Defense-in-depth: sanitize stored data before it reaches any href
-        const sanitized = sanitizePortfolioPayload(data) ?? data;
-        res.writeHead(200, corsHeaders);
-        res.end(JSON.stringify(sanitized));
+    if (pathname === '/api/portfolio' && method === 'GET') {
+      const data = sanitizePortfolioPayload(getStoredPortfolio());
+      sendJson(res, data ? 200 : 404, data || { error: 'Portfolio data not found' });
+      return;
+    }
+
+    if (pathname === '/api/portfolio' && method === 'POST') {
+      if (!requireOwnerSession(req, res)) return;
+      const payload = sanitizePortfolioPayload(await readJson(req, 512 * 1024));
+      if (!payload) throw new RequestBodyError(400, 'Invalid portfolio payload.');
+      const saved = saveStoredPortfolio(payload);
+      sendJson(res, saved ? 200 : 500, saved
+        ? { success: true }
+        : { error: 'Could not save the portfolio.' });
+      return;
+    }
+
+    if (pathname === '/api/portfolio/certifications' && (method === 'PUT' || method === 'POST')) {
+      if (!requireOwnerSession(req, res)) return;
+      const payload = await readJson(req, 128 * 1024);
+      const current = getStoredPortfolio() || {};
+      if (Array.isArray(payload.certifications)) {
+        current.certifications = payload.certifications;
+      } else if (typeof payload.id === 'string') {
+        current.certifications = (current.certifications || []).map(cert =>
+          cert.id === payload.id ? { ...cert, ...payload } : cert
+        );
       } else {
-        res.writeHead(404, corsHeaders);
-        res.end(JSON.stringify({ error: 'Portfolio data not found' }));
+        throw new RequestBodyError(400, 'Provide certifications or an ID to update.');
       }
+      const sanitized = sanitizePortfolioPayload(current);
+      if (!sanitized) throw new RequestBodyError(400, 'Invalid certifications payload.');
+      const saved = saveStoredPortfolio(sanitized);
+      sendJson(res, saved ? 200 : 500, saved
+        ? { success: true, certifications: sanitized.certifications }
+        : { error: 'Could not save certifications.' });
       return;
     }
 
-    // Dynamic Portfolio API Endpoint: POST /api/portfolio (Save / Update entire portfolio)
-    if (pathname === '/api/portfolio' && req.method === 'POST') {
-      let body = '';
-      let bodySize = 0;
-      const MAX_PAYLOAD_SIZE = 512 * 1024; // 512KB limit
-
-      req.on('data', chunk => {
-        bodySize += chunk.length;
-        if (bodySize > MAX_PAYLOAD_SIZE) {
-          res.writeHead(413, corsHeaders);
-          res.end(JSON.stringify({ error: 'Payload too large' }));
-          req.destroy();
-          return;
-        }
-        body += chunk;
+    if (pathname === '/api/github/readme' && method === 'GET') {
+      const owner = validateGitName(url.searchParams.get('owner'));
+      const repo = validateGitName(url.searchParams.get('repo'));
+      if (!owner || !repo) throw new RequestBodyError(400, 'Valid owner and repo are required.');
+      const upstream = await fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
+        headers: { 'User-Agent': 'Developer-Portfolio-App' },
+        signal: AbortSignal.timeout(8000)
       });
-      req.on('end', () => {
-        try {
-          // SECURITY CHANGE: writes require an owner session (HttpOnly cookie + CSRF header)
-          if (!requireOwnerSession(req, res)) return;
-          const payload = JSON.parse(body || '{}');
-          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-            res.writeHead(400, corsHeaders);
-            res.end(JSON.stringify({ error: 'Invalid payload' }));
-            return;
-          }
-          // Whitelist the schema + strip hostile content (mass-assignment / stored-XSS guard)
-          const sanitized = sanitizePortfolioPayload(payload);
-          if (!sanitized) {
-            res.writeHead(400, corsHeaders);
-            res.end(JSON.stringify({ error: 'Invalid portfolio payload' }));
-            return;
-          }
-          const success = saveStoredPortfolio(sanitized);
-          if (success) {
-            res.writeHead(200, corsHeaders);
-            res.end(JSON.stringify({ success: true, message: 'Portfolio saved permanently to local storage' }));
-          } else {
-            res.writeHead(500, corsHeaders);
-            res.end(JSON.stringify({ error: 'Failed to write portfolio data to disk' }));
-          }
-        } catch (e) {
-          console.error('[POST /api/portfolio]:', e.message);
-          res.writeHead(500, corsHeaders);
-          res.end(JSON.stringify({ error: 'Failed to save portfolio' }));
-        }
-      });
-      return;
-    }
-
-    // Update Specific Certifications: PUT/POST /api/portfolio/certifications
-    if (pathname === '/api/portfolio/certifications' && (req.method === 'PUT' || req.method === 'POST')) {
-      let body = '';
-      let bodySize = 0;
-      const MAX_CERT_SIZE = 128 * 1024; // 128KB limit
-
-      req.on('data', chunk => {
-        bodySize += chunk.length;
-        if (bodySize > MAX_CERT_SIZE) {
-          res.writeHead(413, corsHeaders);
-          res.end(JSON.stringify({ error: 'Payload too large' }));
-          req.destroy();
-          return;
-        }
-        body += chunk;
-      });
-      req.on('end', () => {
-        try {
-          // SECURITY CHANGE: certification writes require an owner session + CSRF token
-          if (!requireOwnerSession(req, res)) return;
-          const payload = JSON.parse(body || '{}');
-          const current = getStoredPortfolio() || {};
-          if (Array.isArray(payload.certifications)) {
-            current.certifications = payload.certifications.slice(0, 300);
-          } else if (payload.id) {
-            current.certifications = (current.certifications || []).map(c => c.id === payload.id ? { ...c, ...payload } : c);
-          } else {
-            res.writeHead(400, corsHeaders);
-            res.end(JSON.stringify({ error: 'Provide certifications[] or an id to update.' }));
-            return;
-          }
-          const sanitized = sanitizePortfolioPayload(current);
-          if (!sanitized) {
-            res.writeHead(400, corsHeaders);
-            res.end(JSON.stringify({ error: 'Invalid certifications payload' }));
-            return;
-          }
-          saveStoredPortfolio(sanitized);
-          res.writeHead(200, corsHeaders);
-          res.end(JSON.stringify({ success: true, certifications: sanitized.certifications }));
-        } catch (e) {
-          console.error('[PUT /api/portfolio/certifications]:', e.message);
-          res.writeHead(500, corsHeaders);
-          res.end(JSON.stringify({ error: 'Failed to update certifications' }));
-        }
-      });
-      return;
-    }
-
-    // 1. GitHub Endpoint: GET /api/github/:username
-    if (pathname.startsWith('/api/github/')) {
-      const username = decodeURIComponent(pathname.replace('/api/github/', ''));
-      const data = await fetchGitHubProfileAndRepos(username, forceRefresh);
-      res.writeHead(200, corsHeaders);
-      res.end(JSON.stringify(data));
-      return;
-    }
-
-    // 2. LeetCode Endpoint: GET /api/leetcode/:username
-    if (pathname.startsWith('/api/leetcode/')) {
-      const username = decodeURIComponent(pathname.replace('/api/leetcode/', ''));
-      const data = await fetchLeetCodeProfile(username, forceRefresh);
-      res.writeHead(200, corsHeaders);
-      res.end(JSON.stringify(data));
-      return;
-    }
-
-    // 3. Codeforces Endpoint: GET /api/codeforces/:handle
-    if (pathname.startsWith('/api/codeforces/')) {
-      const handle = decodeURIComponent(pathname.replace('/api/codeforces/', ''));
-      const data = await fetchCodeforcesProfile(handle, forceRefresh);
-      res.writeHead(200, corsHeaders);
-      res.end(JSON.stringify(data));
-      return;
-    }
-
-    // 4. Codolio Endpoint: GET /api/codolio/:username
-    if (pathname.startsWith('/api/codolio/')) {
-      const username = decodeURIComponent(pathname.replace('/api/codolio/', ''));
-      const data = await fetchCodolioProfile(username, forceRefresh);
-      res.writeHead(200, corsHeaders);
-      res.end(JSON.stringify(data));
-      return;
-    }
-
-    // 5. Resume AI Parser Endpoint: POST /api/ai/parse-resume
-    if (pathname === '/api/ai/parse-resume' && req.method === 'POST') {
-      let body = '';
-      let bodySize = 0;
-      const MAX_RESUME_SIZE = 12 * 1024 * 1024; // 12MB cap (previously unbounded)
-      req.on('data', chunk => {
-        bodySize += chunk.length;
-        if (bodySize > MAX_RESUME_SIZE) {
-          res.writeHead(413, corsHeaders);
-          res.end(JSON.stringify({ error: 'Payload too large' }));
-          req.destroy();
-          return;
-        }
-        body += chunk;
-      });
-      req.on('end', async () => {
-        try {
-          const payload = JSON.parse(body || '{}');
-          let rawText = '';
-
-          if (payload.pdf) {
-            // PDF sent as base64 string — decode with pdf-parse
-            rawText = await parsePDFBase64(payload.pdf);
-          } else {
-            rawText = payload.text || '';
-          }
-
-          if (!rawText.trim()) {
-            res.writeHead(400, corsHeaders);
-            res.end(JSON.stringify({ error: 'No text or PDF content provided' }));
-            return;
-          }
-
-          const result = extractResumeFields(rawText);
-          res.writeHead(200, corsHeaders);
-          res.end(JSON.stringify(result));
-        } catch (e) {
-          res.writeHead(400, corsHeaders);
-          res.end(JSON.stringify({ error: e.message || 'Failed to parse resume' }));
-        }
-      });
-      return;
-    }
-
-    // 6. GitHub Repo README Endpoint: GET /api/github/readme?owner=X&repo=Y
-    if (pathname === '/api/github/readme' && req.method === 'GET') {
-      const owner = parsedUrl.searchParams.get('owner');
-      const repo = parsedUrl.searchParams.get('repo');
-      if (!owner || !repo) {
-        res.writeHead(400, corsHeaders);
-        res.end(JSON.stringify({ error: 'owner and repo query params required' }));
+      if (!upstream.ok) {
+        sendJson(res, upstream.status, { error: 'README unavailable.' });
         return;
       }
-      
-      const readmeRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
-        headers: { 'User-Agent': 'Developer-Portfolio-App' }
-      });
-      
-      if (!readmeRes.ok) {
-        res.writeHead(readmeRes.status, corsHeaders);
-        res.end(JSON.stringify({ error: 'README not found' }));
+      const { content } = await upstream.json();
+      if (!content) {
+        sendJson(res, 404, { error: 'README unavailable.' });
         return;
       }
-      
-      const readmeData = await readmeRes.json();
-      if (readmeData.content) {
-        const text = Buffer.from(readmeData.content, 'base64').toString('utf-8');
-        res.writeHead(200, corsHeaders);
-        res.end(JSON.stringify({ text }));
-      } else {
-        res.writeHead(404, corsHeaders);
-        res.end(JSON.stringify({ error: 'No content in README' }));
+      sendJson(res, 200, { text: Buffer.from(content, 'base64').toString('utf8') });
+      return;
+    }
+
+    const profileMatch = /^\/api\/(github|leetcode|codeforces|codolio)\/([^/]+)$/.exec(pathname);
+    if (profileMatch && method === 'GET') {
+      const [, platform, segment] = profileMatch;
+      const username = validateUsername(segment);
+      if (!username) throw new RequestBodyError(400, 'Invalid profile name.');
+      const forceRefresh = url.searchParams.get('refresh') === 'true' && hasOwnerSession(req);
+      sendJson(res, 200, await profiles[platform](username, forceRefresh));
+      return;
+    }
+
+    if (pathname === '/api/ai/parse-resume' && method === 'POST') {
+      if (!requireOwnerSession(req, res)) return;
+      res.setHeader('Cache-Control', 'no-store');
+      if (!checkLocalRateLimit('resume:owner', 10, 60 * 60 * 1000).allowed) {
+        sendJson(res, 429, { error: 'Too many resume parse requests. Please try again later.' });
+        return;
       }
+      const payload = await readJson(req, 4 * 1024 * 1024 + 1024);
+      const text = payload.pdf
+        ? await parsePDFBase64(payload.pdf)
+        : typeof payload.text === 'string' ? payload.text.slice(0, MAX_TEXT_LENGTH) : '';
+      if (!text.trim()) throw new RequestBodyError(400, 'No readable text found. Paste the resume text and try again.');
+      sendJson(res, 200, extractResumeFields(text));
       return;
     }
 
-    // 7. Security Auth — Send OTP: POST /api/auth/send-otp
-    if (pathname === '/api/auth/send-otp' && req.method === 'POST') {
-      let body = '';
-      req.on('data', chunk => { body += chunk; });
-      req.on('end', async () => {
+    if (pathname === '/api/contact' && method === 'POST') {
+      const { name, email, subject, message } = await readJson(req, 64 * 1024);
+      const senderName = contactField(name, 100);
+      const senderEmail = contactField(email, 254);
+      const topic = contactField(subject, 200).replace(/[\r\n\t]+/g, ' ');
+      const body = contactField(message, 5000);
+      if (!senderName || !isValidEmail(senderEmail) || !body) {
+        throw new RequestBodyError(400, 'Enter a name, valid email address, and message.');
+      }
+      if (!mailTransporter || !isValidEmail(process.env.OWNER_EMAIL)) {
+        sendJson(res, 503, { error: 'The contact form is unavailable. Please use the email address on this page.' });
+        return;
+      }
+      if (!checkLocalRateLimit('contact', 10, 60 * 60 * 1000).allowed) {
+        sendJson(res, 429, { error: 'Too many messages. Please try again later.' });
+        return;
+      }
+      await mailTransporter.sendMail({
+        from: { name: 'Portfolio contact', address: process.env.EMAIL_USER },
+        to: process.env.OWNER_EMAIL,
+        replyTo: senderEmail,
+        subject: topic || 'New portfolio message',
+        text: `From: ${senderName} <${senderEmail}>\n\n${body}`
+      });
+      sendJson(res, 200, { success: true });
+      return;
+    }
+
+    if (pathname.startsWith('/api/auth/')) res.setHeader('Cache-Control', 'no-store');
+
+    if (pathname === '/api/auth/send-otp' && method === 'POST') {
+      await readJson(req, 16 * 1024);
+      const hasMail = mailTransporter && isValidEmail(process.env.OWNER_EMAIL);
+      if (isProduction && !hasMail) {
+        sendJson(res, 503, { error: 'Owner sign-in email is unavailable.' });
+        return;
+      }
+      if (!checkLocalRateLimit('otp_send', 3, 15 * 60 * 1000).allowed) {
+        sendJson(res, 429, { error: 'Too many OTP requests. Please wait a few minutes.' });
+        return;
+      }
+      getSessionSecret();
+      const otp = crypto.randomInt(100000, 1000000).toString();
+      const challenge = { code: otp, expiresAt: Date.now() + OTP_TTL_MS };
+      activeOtp = challenge;
+      if (hasMail) {
         try {
-          // Rate limit: 3 OTP requests per 15 minutes
-          const sendLimit = checkLocalRateLimit('otp_send', 3, 15 * 60 * 1000);
-          if (!sendLimit.allowed) {
-            res.writeHead(429, corsHeaders);
-            res.end(JSON.stringify({ success: false, error: 'Too many OTP requests. Please wait a few minutes.' }));
-            return;
-          }
-
-          const otp = crypto.randomInt(100000, 1000000).toString();
-          cacheStore.set('owner_active_otp', { data: otp, timestamp: Date.now() });
-          clearLocalRateLimit('otp_fail');
-
-          // Local dev: the OTP is printed to THIS terminal only —
-          // it is never included in the HTTP response.
-          console.log(`\n======================================================`);
-          console.log(`🔐 [SECURITY 2-STEP AUTH] Owner Login OTP: ${otp}`);
-          console.log(`   Expires in 5 minutes.`);
-          console.log(`======================================================\n`);
-
-          if (!mailTransporter) {
-            // SECURITY CHANGE: without SMTP the OTP goes to the server terminal
-            // (the owner's own machine) instead of being leaked in the response.
-            res.writeHead(200, corsHeaders);
-            res.end(JSON.stringify({
-              success: true,
-              message: 'SMTP not configured locally — the 6-digit OTP has been printed to the backend server terminal.',
-              emailSent: false,
-              expiresInSeconds: 300
-            }));
-            return;
-          }
-
-          let emailSent = false;
-          try {
-            await mailTransporter.sendMail({
-              from: `"Adarsh Portfolio Security" <${process.env.EMAIL_USER}>`,
-              to: process.env.OWNER_EMAIL,
-              subject: `🔐 Your Owner Login Verification OTP: ${otp}`,
-              html: `
-                  <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
-                    <h2 style="color: #4338ca; margin-top: 0;">Portfolio Owner Verification</h2>
-                    <p style="color: #475569; font-size: 14px; line-height: 1.6;">
-                      A request was received to access Owner Mode for your portfolio. Use the single-use 6-digit OTP below to authenticate.
-                    </p>
-                    <div style="background-color: #f8fafc; border: 2px dashed #6366f1; border-radius: 12px; padding: 16px; text-align: center; margin: 20px 0;">
-                      <span style="font-family: monospace; font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #1e1b4b;">${otp}</span>
-                    </div>
-                    <p style="color: #94a3b8; font-size: 12px; margin-bottom: 0;">
-                      This OTP is valid for 5 minutes. If you did not initiate this request, no action is needed.
-                    </p>
-                  </div>
-                `
-            });
-            emailSent = true;
-            console.log('✉️ [Nodemailer] OTP successfully delivered.');
-          } catch (err) {
-            console.error('[Nodemailer] Could not send email:', err.message);
-          }
-
-          if (!emailSent) {
-            res.writeHead(503, corsHeaders);
-            res.end(JSON.stringify({ success: false, error: 'Could not deliver the verification email right now. Please try again shortly.' }));
-            return;
-          }
-
-          res.writeHead(200, corsHeaders);
-          res.end(JSON.stringify({
-            success: true,
-            message: 'A 6-digit verification code has been dispatched to your registered email.',
-            emailSent,
-            expiresInSeconds: 300
-          }));
-        } catch (e) {
-          console.error('[send-otp]:', e.message);
-          res.writeHead(500, corsHeaders);
-          res.end(JSON.stringify({ error: 'Failed to generate OTP' }));
+          await mailTransporter.sendMail({
+            from: { name: 'Portfolio sign-in', address: process.env.EMAIL_USER },
+            to: process.env.OWNER_EMAIL,
+            subject: 'Your portfolio sign-in code',
+            text: `Sign-in code: ${otp}. It expires in 5 minutes.`
+          });
+        } catch (error) {
+          if (activeOtp === challenge) activeOtp = null;
+          console.error('[Owner sign-in] Email could not be sent:', error.code || error.name);
+          sendJson(res, 503, { error: 'Could not send the sign-in email. Try again later.' });
+          return;
         }
+      } else {
+        console.log(`[SECURITY 2-STEP AUTH] Owner Login OTP: ${otp}`);
+      }
+      clearLocalRateLimit('otp_fail');
+      sendJson(res, 200, {
+        success: true,
+        emailSent: Boolean(hasMail),
+        expiresInSeconds: OTP_TTL_MS / 1000,
+        message: hasMail ? 'Check your email for the sign-in code.' : 'Check the local backend terminal for the sign-in code.'
       });
       return;
     }
 
-    // 8. Security Auth — Verify OTP: POST /api/auth/verify-otp
-    // SECURITY CHANGE: the master-PIN login path (and its hardcoded '9369'
-    // fallback) has been REMOVED. The 6-digit OTP is the only login method.
-    if (pathname === '/api/auth/verify-otp' && req.method === 'POST') {
-      let body = '';
-      let bodySize = 0;
-      req.on('data', chunk => {
-        bodySize += chunk.length;
-        if (bodySize > 16 * 1024) { req.destroy(); return; }
-        body += chunk;
-      });
-      req.on('end', () => {
-        try {
-          const payload = JSON.parse(body || '{}');
-          const submittedCode = String(payload.code ?? '').trim();
-
-          if (!isValidOtp(submittedCode)) {
-            res.writeHead(400, corsHeaders);
-            res.end(JSON.stringify({ success: false, error: 'Enter the 6-digit code from the server console or your email.' }));
-            return;
-          }
-
-          // Brute-force lockout: 5 failed attempts per 15 minutes
-          const fail = checkLocalRateLimit('otp_fail', 5, 15 * 60 * 1000);
-          if (!fail.allowed) {
-            res.writeHead(429, corsHeaders);
-            res.end(JSON.stringify({ success: false, error: 'Too many failed attempts. Request a new OTP and try again.' }));
-            return;
-          }
-
-          const stored = cacheStore.get('owner_active_otp');
-          const validOtp = stored ? stored.data : null;
-
-          if (!validOtp || !safeCompareOtp(submittedCode, validOtp)) {
-            res.writeHead(401, corsHeaders);
-            res.end(JSON.stringify({
-              success: false,
-              error: 'Invalid or expired verification code. Please try again.'
-            }));
-            return;
-          }
-
-          // Invalidate single-use OTP + reset the attempt counter
-          cacheStore.delete('owner_active_otp');
-          clearLocalRateLimit('otp_fail');
-
-          // Mint a real server-side session: HttpOnly HMAC cookie + CSRF pair
-          const { token, csrf } = issueSessionCookies(res, { secure: process.env.NODE_ENV === 'production' });
-
-          res.writeHead(200, corsHeaders);
-          res.end(JSON.stringify({
-            success: true,
-            authenticated: true,
-            token,
-            csrfToken: csrf,
-            expiresIn: 28800,
-            message: 'Authentication successful. Welcome back!'
-          }));
-        } catch (e) {
-          res.writeHead(400, corsHeaders);
-          res.end(JSON.stringify({ error: 'Invalid verification payload' }));
-        }
-      });
+    if (pathname === '/api/auth/verify-otp' && method === 'POST') {
+      const payload = await readJson(req, 16 * 1024);
+      const code = String(payload.code ?? '').trim();
+      if (!isValidOtp(code)) throw new RequestBodyError(400, 'Enter the six-digit sign-in code.');
+      if (!checkLocalRateLimit('otp_fail', 5, 15 * 60 * 1000).allowed) {
+        sendJson(res, 429, { error: 'Too many attempts. Request a new code.' });
+        return;
+      }
+      if (activeOtp && activeOtp.expiresAt <= Date.now()) activeOtp = null;
+      if (!activeOtp || !safeCompareOtp(code, activeOtp.code)) {
+        sendJson(res, 401, { error: 'Invalid or expired sign-in code.' });
+        return;
+      }
+      activeOtp = null;
+      clearLocalRateLimit('otp_fail');
+      const { csrf } = issueSessionCookies(res, { secure: isProduction });
+      sendJson(res, 200, { success: true, authenticated: true, csrfToken: csrf, expiresIn: SESSION_TTL_MS / 1000 });
       return;
     }
 
-    // 9. Security Auth — Reset Passkey: POST /api/auth/reset-passkey
-    // SECURITY CHANGE: session-gated; stored as a scrypt hash; secrets are
-    // never written to disk from code; the passkey is not a login method.
-    if (pathname === '/api/auth/reset-passkey' && req.method === 'POST') {
-      let body = '';
-      req.on('data', chunk => { body += chunk; });
-      req.on('end', () => {
-        try {
-          if (!requireOwnerSession(req, res)) return;
-          const payload = JSON.parse(body || '{}');
-          const newPasskey = (payload.newPasskey || '').trim();
-          if (newPasskey.length < 8) {
-            res.writeHead(400, corsHeaders);
-            res.end(JSON.stringify({ error: 'New passkey must be at least 8 characters.' }));
-            return;
-          }
-          const salt = crypto.randomBytes(16).toString('hex');
-          const hash = crypto.scryptSync(newPasskey, salt, 32).toString('hex');
-          cacheStore.set('owner_passkey_hash', { data: `${salt}:${hash}`, timestamp: Date.now() });
-          console.log('🔐 [SECURITY] Master passkey updated (stored as scrypt hash; login is OTP-only).');
-          res.writeHead(200, corsHeaders);
-          res.end(JSON.stringify({ success: true, message: 'Master passkey updated successfully!' }));
-        } catch (e) {
-          res.writeHead(500, corsHeaders);
-          res.end(JSON.stringify({ error: 'Failed to reset passkey' }));
-        }
-      });
+    if (pathname === '/api/auth/logout' && method === 'POST') {
+      if (!requireOwnerSession(req, res)) return;
+      clearSessionCookies(res, { secure: isProduction });
+      sendJson(res, 200, { success: true });
       return;
     }
 
-    // 404 Not Found
-    res.writeHead(404, corsHeaders);
-    res.end(JSON.stringify({ error: 'Endpoint not found' }));
-  } catch (err) {
-    console.error(`API Error on ${pathname}:`, err.message);
-    res.writeHead(500, corsHeaders);
-    res.end(JSON.stringify({ error: 'Internal server error' }));
+    if (pathname === '/api/auth/reset-passkey' && method === 'POST') {
+      if (!requireOwnerSession(req, res)) return;
+      const { newPasskey } = await readJson(req, 16 * 1024);
+      const passkey = typeof newPasskey === 'string' ? newPasskey.trim() : '';
+      if (passkey.length < 8 || passkey.length > 256) {
+        throw new RequestBodyError(400, 'Use a passkey between 8 and 256 characters.');
+      }
+      const salt = crypto.randomBytes(16).toString('hex');
+      const hash = crypto.scryptSync(passkey, salt, 32).toString('hex');
+      setCachedData('owner_passkey_hash', `${salt}:${hash}`);
+      sendJson(res, 200, { success: true, message: 'Passkey updated.' });
+      return;
+    }
+
+    sendJson(res, 404, { error: 'Endpoint not found' });
+  } catch (error) {
+    if (error instanceof RequestBodyError) {
+      sendJson(res, error.statusCode, { error: error.message });
+    } else {
+      console.error('[API] Request failed:', error.code || error.name);
+      sendJson(res, 500, { error: 'Internal server error' });
+    }
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, isProduction ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(`Portfolio Backend Proxy Server running on http://localhost:${PORT}`);
 });

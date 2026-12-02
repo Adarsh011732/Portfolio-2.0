@@ -96,20 +96,14 @@ export default function CodingStatsSection() {
 
   return (
     <section id="coding-stats" className="py-24 px-6 md:px-10 max-w-7xl mx-auto w-full relative">
-      
+
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-12 gap-6">
         <div>
-          <div className="flex items-center gap-2 mb-2.5">
-            <span className="w-5 h-px bg-[var(--primary)]" />
-            <span className="font-caps text-xs tracking-widest text-[var(--primary)] font-semibold">
-              REAL-TIME CODING & ALGORITHMS
-            </span>
-          </div>
           <h2 className="font-display text-3xl md:text-5xl font-extrabold text-[var(--text-main)] mb-3 tracking-tight">
-            DSA & Platform Analytics
+            Coding activity
           </h2>
           <p className="font-sans text-sm md:text-base text-[var(--text-muted)] max-w-2xl leading-relaxed">
-            Comprehensive problem-solving analytics aggregated live across LeetCode, Codolio, Codeforces, and connected platforms.
+            Problem-solving activity and public coding profiles.
           </p>
         </div>
 
@@ -213,15 +207,12 @@ export default function CodingStatsSection() {
 
       {activeStats.hasData ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-in fade-in duration-300">
-          
+
           <div className="lg:col-span-5 glass-panel p-6 md:p-8 rounded-3xl border border-[var(--border-color)] flex flex-col justify-between space-y-6 relative overflow-hidden">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-caps text-xs tracking-wider text-[var(--text-dim)] uppercase font-semibold">
                   {activeStats.title}
-                </span>
-                <span className="font-mono text-[11px] text-[var(--primary)] bg-[var(--primary)]/10 px-2.5 py-0.5 rounded-full border border-[var(--primary)]/20 font-semibold">
-                  Live Analytics
                 </span>
               </div>
 
@@ -246,40 +237,40 @@ export default function CodingStatsSection() {
               <div className="space-y-3 pt-4 border-t border-white/5">
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-xs font-mono">
-                    <span className="text-emerald-400 font-semibold flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                    <span className="text-[var(--text-muted)] font-semibold flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-neutral-300" />
                       <span>Easy</span>
                     </span>
                     <span className="text-[var(--text-dim)]">{activeStats.easy || 0} ({easyPct}%)</span>
                   </div>
                   <div className="w-full h-2 rounded-full bg-[var(--bg-surface-high)] overflow-hidden">
-                    <div className="h-full bg-emerald-400 rounded-full transition-all duration-500" style={{ width: `${easyPct}%` }} />
+                    <div className="h-full bg-neutral-300 rounded-full transition-all duration-500" style={{ width: `${easyPct}%` }} />
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-xs font-mono">
-                    <span className="text-amber-400 font-semibold flex items-center gap-1.5">
+                    <span className="text-[var(--text-muted)] font-semibold flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-amber-400" />
                       <span>Medium</span>
                     </span>
                     <span className="text-[var(--text-dim)]">{activeStats.medium || 0} ({medPct}%)</span>
                   </div>
                   <div className="w-full h-2 rounded-full bg-[var(--bg-surface-high)] overflow-hidden">
-                    <div className="h-full bg-amber-400 rounded-full transition-all duration-500" style={{ width: `${medPct}%` }} />
+                    <div className="h-full bg-neutral-400 rounded-full transition-all duration-500" style={{ width: `${medPct}%` }} />
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-xs font-mono">
-                    <span className="text-rose-400 font-semibold flex items-center gap-1.5">
+                    <span className="text-[var(--text-muted)] font-semibold flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-rose-400" />
                       <span>Hard</span>
                     </span>
                     <span className="text-[var(--text-dim)]">{activeStats.hard || 0} ({hardPct}%)</span>
                   </div>
                   <div className="w-full h-2 rounded-full bg-[var(--bg-surface-high)] overflow-hidden">
-                    <div className="h-full bg-rose-400 rounded-full transition-all duration-500" style={{ width: `${hardPct}%` }} />
+                    <div className="h-full bg-neutral-500 rounded-full transition-all duration-500" style={{ width: `${hardPct}%` }} />
                   </div>
                 </div>
               </div>
@@ -301,7 +292,7 @@ export default function CodingStatsSection() {
           <div className="lg:col-span-7 space-y-4">
             <h3 className="font-caps text-xs tracking-wider text-[var(--text-dim)] uppercase font-bold flex items-center gap-2 mb-2">
               <BarChart3 size={15} className="text-[var(--primary)]" />
-              Connected Platform Matrix
+              Coding profiles
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -337,7 +328,7 @@ export default function CodingStatsSection() {
 
                   <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/5 text-center font-mono text-[11px]">
                     <div className="bg-[var(--bg-surface-high)] p-1.5 rounded-lg">
-                      <span className="text-[9px] text-emerald-400 block">EASY</span>
+                      <span className="text-[9px] text-[var(--text-muted)] block">EASY</span>
                       <span>{item.easy}</span>
                     </div>
                     <div className="bg-[var(--bg-surface-high)] p-1.5 rounded-lg">
@@ -361,16 +352,12 @@ export default function CodingStatsSection() {
             </div>
 
             <div className="p-4 rounded-2xl bg-[var(--bg-surface-high)]/60 border border-[var(--border-color)] flex items-center justify-between text-xs text-[var(--text-dim)]">
-              <span className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>Live statistics synchronized with connected coding profiles.</span>
-              </span>
               <span className="font-mono text-[10px]">
                 {activeStats.lastUpdated ? `Updated: ${new Date(activeStats.lastUpdated).toLocaleDateString()}` : 'Live'}
               </span>
             </div>
           </div>
-          
+
           {/* GitHub Stats Card */}
           {gitHubStats && (selectedPlatform === 'all' || selectedPlatform === 'github') && (
             <div className="lg:col-span-12 glass-panel p-6 rounded-3xl border border-[var(--border-color)] animate-in fade-in duration-300 space-y-6">
@@ -381,14 +368,14 @@ export default function CodingStatsSection() {
                   </div>
                   <div>
                     <h3 className="font-display font-bold text-base md:text-lg text-[var(--text-main)]">
-                      GitHub Analytics & Repository Metrics
+                      GitHub activity
                     </h3>
                     <p className="text-xs text-[var(--text-dim)] font-sans">
                       Open source contributions and project metrics for @{gitHubStats.username || 'developer'}
                     </p>
                   </div>
                 </div>
-                
+
                 <div className="flex items-center gap-2">
                   {isOwnerMode && (
                     <button
@@ -403,7 +390,7 @@ export default function CodingStatsSection() {
                   </a>
                 </div>
               </div>
-              
+
               {/* Metric Counters */}
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5">
                 <div className="bg-[var(--bg-surface-high)] p-4 rounded-2xl border border-[var(--border-color)]">
@@ -432,7 +419,7 @@ export default function CodingStatsSection() {
               <div className="pt-2 border-t border-white/5">
                 <ActivityHeatmap 
                   data={gitHubStats.activity || []} 
-                  colorTheme="emerald" 
+                  colorTheme="neutral"
                   label="GitHub Contribution Calendar"
                   username={gitHubStats.username}
                   profileUrl={gitHubStats.profileUrl}
@@ -451,7 +438,7 @@ export default function CodingStatsSection() {
                 return (
                   <ActivityHeatmap 
                     data={lc.activity || []} 
-                    colorTheme="amber" 
+                    colorTheme="neutral"
                     label="LeetCode Submissions & Problem Solving"
                     username={lc.username}
                     profileUrl={lc.profileUrl}

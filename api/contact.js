@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
-import { handleCors, readBody, json } from './_lib/cors.js';
-import { getRateLimit, setRateLimit } from './_lib/db.js';
-import { escapeHtml, isValidEmail, evaluateRateLimit, getClientIp } from './_lib/security.js';
+import { handleCors, json } from './_lib/cors.js';
+import { takeRateLimit } from './_lib/db.js';
+import { escapeHtml, isValidEmail, getClientIp, readJson, RequestBodyError } from './_lib/security.js';
 
 const CONTACT_LIMITS = { max: 5, windowMs: 60 * 60 * 1000 }; // 5 per hour per IP
 
@@ -20,12 +20,11 @@ export default async function handler(req, res) {
   }
 
   try {
-    const body = await readBody(req, 64 * 1024);
-    const { name, email, subject, message } = JSON.parse(body || '{}');
+    const { name, email, subject, message } = await readJson(req, 64 * 1024);
 
     const cleanName = cleanField(name, FIELD_LIMITS.name);
     const cleanEmail = cleanField(email, FIELD_LIMITS.email);
-    const cleanSubject = cleanField(subject, FIELD_LIMITS.subject);
+    const cleanSubject = cleanField(subject, FIELD_LIMITS.subject).replace(/[\r\n\t]+/g, ' ');
     const cleanMessage = cleanField(message, FIELD_LIMITS.message);
 
     if (!cleanName || !cleanEmail || !cleanMessage) {
@@ -40,9 +39,7 @@ export default async function handler(req, res) {
     // Per-IP rate limit (stored in MongoDB so it survives across instances)
     const ip = getClientIp(req);
     const rateKey = `contact:${ip}`;
-    const state = await getRateLimit(rateKey);
-    const limit = evaluateRateLimit(state, CONTACT_LIMITS);
-    await setRateLimit(rateKey, limit.state);
+    const limit = await takeRateLimit(rateKey, CONTACT_LIMITS);
     if (!limit.allowed) {
       json(res, 429, { success: false, error: 'Too many messages sent from this address. Please try again later.' });
       return;
@@ -52,9 +49,9 @@ export default async function handler(req, res) {
     const emailPass = process.env.EMAIL_PASS;
     const destination = process.env.OWNER_EMAIL;
 
-    if (!emailUser || !emailPass || !destination) {
+    if (!emailUser || !emailPass || !isValidEmail(destination)) {
       console.warn('[Contact] Email credentials not configured on server.');
-      json(res, 200, { success: true, message: 'Message received (SMTP credentials not configured).' });
+      json(res, 503, { success: false, error: 'The contact form is unavailable. Please use the email address on this page.' });
       return;
     }
 
@@ -70,7 +67,7 @@ export default async function handler(req, res) {
     });
 
     await transporter.sendMail({
-      from: `"${safeName} (Portfolio Inquiry)" <${emailUser}>`,
+      from: { name: 'Portfolio contact', address: emailUser },
       to: destination,
       replyTo: cleanEmail,
       subject: `📬 Portfolio Inquiry: ${safeSubject || `New message from ${safeName}`}`,
@@ -113,7 +110,11 @@ export default async function handler(req, res) {
 
     json(res, 200, { success: true, message: 'Message delivered to email inbox successfully!' });
   } catch (err) {
-    console.error('[Contact Error]:', err.message);
+    if (err instanceof RequestBodyError) {
+      json(res, err.statusCode, { error: err.message });
+      return;
+    }
+    console.error('[Contact Error]:', err.code || err.name);
     json(res, 500, { success: false, error: 'Failed to send message. Please try again later.' });
   }
 }

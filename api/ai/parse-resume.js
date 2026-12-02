@@ -1,37 +1,11 @@
-import { handleCors, readBody, json } from '../_lib/cors.js';
-import { getRateLimit, setRateLimit } from '../_lib/db.js';
-import { evaluateRateLimit, getClientIp } from '../_lib/security.js';
+import { handleCors, json } from '../_lib/cors.js';
+import { takeRateLimit } from '../_lib/db.js';
+import { requireOwnerSession, readJson, RequestBodyError } from '../_lib/security.js';
 
-const RESUME_LIMITS = { max: 10, windowMs: 60 * 60 * 1000 }; // 10 parse requests per hour per IP
-
-// Polyfill DOM globals required by pdfjs-dist inside pdf-parse in Node.js / Serverless environments
-if (typeof globalThis.DOMMatrix === 'undefined') {
-  globalThis.DOMMatrix = class DOMMatrix {
-    constructor(init) {
-      this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0;
-      this.m11 = 1; this.m12 = 0; this.m13 = 0; this.m14 = 0;
-      this.m21 = 0; this.m22 = 1; this.m23 = 0; this.m24 = 0;
-      this.m31 = 0; this.m32 = 0; this.m33 = 1; this.m34 = 0;
-      this.m41 = 0; this.m42 = 0; this.m43 = 0; this.m44 = 1;
-      this.is2D = true; this.isIdentity = true;
-      if (Array.isArray(init) && init.length >= 6) {
-        this.a = init[0]; this.b = init[1]; this.c = init[2]; this.d = init[3]; this.e = init[4]; this.f = init[5];
-      }
-    }
-    multiply() { return this; }
-    translate() { return this; }
-    scale() { return this; }
-    rotate() { return this; }
-    inverse() { return this; }
-    transformPoint(p) { return p || { x: 0, y: 0 }; }
-  };
-}
-if (typeof globalThis.Path2D === 'undefined') {
-  globalThis.Path2D = class Path2D {};
-}
-if (typeof globalThis.ImageData === 'undefined') {
-  globalThis.ImageData = class ImageData {};
-}
+const RESUME_LIMITS = { max: 10, windowMs: 60 * 60 * 1000 };
+const MAX_PDF_BYTES = 3 * 1024 * 1024;
+const MAX_TEXT_LENGTH = 200 * 1024;
+const MAX_BODY_BYTES = 4 * 1024 * 1024 + 1024;
 
 export default async function handler(req, res) {
   if (handleCors(req, res)) return;
@@ -39,121 +13,57 @@ export default async function handler(req, res) {
     json(res, 405, { error: 'Method not allowed' });
     return;
   }
+  if (!requireOwnerSession(req, res)) return;
+  res.setHeader('Cache-Control', 'no-store');
 
   try {
-    // Per-IP rate limit on this public AI endpoint (abuse / resource-exhaustion guard)
-    const ip = getClientIp(req);
-    const rateKey = `resume:${ip}`;
-    const state = await getRateLimit(rateKey);
-    const limit = evaluateRateLimit(state, RESUME_LIMITS);
-    await setRateLimit(rateKey, limit.state);
+    const limit = await takeRateLimit('resume:owner', RESUME_LIMITS);
     if (!limit.allowed) {
       json(res, 429, { error: 'Too many resume parse requests. Please try again later.' });
       return;
     }
 
-    const body = await readBody(req, 10 * 1024 * 1024); // up to 10MB for base64 PDF
-    const payload = JSON.parse(body || '{}');
-    let rawText = '';
-
-    if (payload.pdf) {
-      if (typeof payload.pdf !== 'string' || payload.pdf.length > 11 * 1024 * 1024) {
-        json(res, 400, { error: 'PDF payload too large or malformed.' });
-        return;
-      }
-      rawText = await parsePDFBase64(payload.pdf);
-    } else {
-      rawText = typeof payload.text === 'string' ? payload.text.slice(0, 200 * 1024) : '';
-    }
+    const payload = await readJson(req, MAX_BODY_BYTES);
+    const rawText = payload.pdf
+      ? await parsePDFBase64(payload.pdf)
+      : typeof payload.text === 'string' ? payload.text.slice(0, MAX_TEXT_LENGTH) : '';
 
     if (!rawText.trim()) {
-      json(res, 400, { error: 'No text or PDF content provided' });
+      json(res, 400, { error: 'No readable text found. Paste the resume text and try again.' });
       return;
     }
 
-    const result = extractResumeFields(rawText);
-    json(res, 200, result);
-  } catch (e) {
-    json(res, 400, { error: e.message || 'Failed to parse resume' });
+    json(res, 200, extractResumeFields(rawText));
+  } catch (error) {
+    if (error instanceof RequestBodyError) {
+      json(res, error.statusCode, { error: error.message });
+    } else {
+      console.error('[Resume] Could not process request:', error.name);
+      json(res, 500, { error: 'Could not parse the resume. Try again or paste the text.' });
+    }
   }
 }
 
-async function parsePDFBase64(base64String) {
-  const buffer = Buffer.from(base64String, 'base64');
+async function parsePDFBase64(encoded) {
+  if (typeof encoded !== 'string' || encoded.length > 4 * Math.ceil(MAX_PDF_BYTES / 3)) {
+    throw new RequestBodyError(413, 'PDF uploads must be 3 MB or smaller. You can also paste the text.');
+  }
 
-  // Method 1: Try PDFParse if available in environment
+  const bytes = Buffer.from(encoded, 'base64');
+  if (bytes.length > MAX_PDF_BYTES || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') {
+    throw new RequestBodyError(400, 'Upload a valid PDF or paste the resume text.');
+  }
+
+  const { PDFParse } = await import('pdf-parse');
+  const parser = new PDFParse({ data: bytes, isEvalSupported: false, stopAtErrors: true });
   try {
-    const { PDFParse } = await import('pdf-parse');
-    const parser = new PDFParse({ data: buffer });
-    const textResult = await parser.getText();
+    const result = await parser.getText({ first: 20 });
+    return (result.text || '').slice(0, MAX_TEXT_LENGTH);
+  } catch {
+    throw new RequestBodyError(400, 'Could not read the PDF. Paste the resume text and try again.');
+  } finally {
     await parser.destroy();
-    if (textResult?.text && textResult.text.trim().length > 20) {
-      return textResult.text;
-    }
-  } catch (err) {
-    console.warn('[PDFParse] Worker note (falling back to direct stream parser):', err.message);
   }
-
-  // Method 2: Direct pure Node.js FlateDecode / zlib stream decompressor (100% serverless compatible, no workers needed)
-  try {
-    const zlib = await import('zlib');
-    let extractedText = '';
-    const binaryStr = buffer.toString('binary');
-    
-    // Find all stream blocks in PDF
-    const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-    let match;
-    while ((match = streamRegex.exec(binaryStr)) !== null) {
-      try {
-        const streamBuffer = Buffer.from(match[1], 'binary');
-        const inflated = zlib.inflateSync(streamBuffer).toString('latin1');
-
-        // Match PDF text operators: (string) Tj and [(string)] TJ
-        const tjRegex = /\(([^)\\]*(?:\\.[^)\\]*)*)\)\s*Tj/g;
-        let tjMatch;
-        while ((tjMatch = tjRegex.exec(inflated)) !== null) {
-          extractedText += tjMatch[1].replace(/\\([()\\])/g, '$1') + ' ';
-        }
-
-        const tjArrayRegex = /\[(.*?)\]\s*TJ/g;
-        let tjaMatch;
-        while ((tjaMatch = tjArrayRegex.exec(inflated)) !== null) {
-          const inner = tjaMatch[1];
-          const innerRegex = /\(([^)\\]*(?:\\.[^)\\]*)*)\)/g;
-          let inM;
-          while ((inM = innerRegex.exec(inner)) !== null) {
-            extractedText += inM[1].replace(/\\([()\\])/g, '$1') + ' ';
-          }
-        }
-      } catch {}
-    }
-
-    if (extractedText.trim().length > 30) {
-      return extractedText.trim();
-    }
-  } catch (zlibErr) {
-    console.warn('[Zlib PDF] Note:', zlibErr.message);
-  }
-
-  // Method 3: Uncompressed ASCII scan
-  const rawBinary = buffer.toString('binary');
-  const textChunks = [];
-  const textRegex = /\(([^)\\]*(?:\\.[^)\\]*)*)\)\s*Tj/g;
-  let m;
-  while ((m = textRegex.exec(rawBinary)) !== null) {
-    textChunks.push(m[1].replace(/\\([()\\])/g, '$1'));
-  }
-  if (textChunks.length > 5) {
-    return textChunks.join(' ');
-  }
-
-  // Method 4: Clean text scan (only if not raw PDF bytecode)
-  const cleanUtf8 = buffer.toString('utf8').replace(/[^\x20-\x7E\n\r\t]/g, ' ').replace(/\s{2,}/g, ' ');
-  if (cleanUtf8.length > 30 && !cleanUtf8.startsWith('%PDF') && !cleanUtf8.includes('<</') && !cleanUtf8.includes('endobj')) {
-    return cleanUtf8;
-  }
-
-  throw new Error('Could not extract readable text from PDF. Please copy and paste the resume text into the text tab.');
 }
 
 function extractResumeFields(rawText) {

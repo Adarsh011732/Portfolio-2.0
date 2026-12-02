@@ -7,11 +7,8 @@ import {
   Server, 
   Cloud, 
   Search, 
-  CheckCircle2, 
-  Sparkles,
   Zap,
   RefreshCw,
-  Code2
 } from 'lucide-react';
 
 export default function SkillsSection() {
@@ -39,19 +36,9 @@ export default function SkillsSection() {
       {/* Section Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-12 gap-6">
         <div>
-          <div className="flex items-center gap-2 mb-2.5">
-            <span className="w-5 h-px bg-[var(--primary)]" />
-            <span className="font-caps text-xs tracking-widest text-[var(--primary)] font-semibold">
-              TECHNICAL MATRIX
-            </span>
-          </div>
           <h2 className="font-display text-3xl md:text-5xl font-extrabold text-[var(--text-main)] mb-3 tracking-tight">
-            Capabilities & Technical Stack
+            Skills
           </h2>
-          <p className="font-sans text-sm md:text-base text-[var(--text-muted)] max-w-2xl leading-relaxed">
-            Skill percentages marked with a <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 align-middle mx-0.5" /> dot are
-            real — measured from the live language composition of my GitHub repositories.
-          </p>
         </div>
 
         {/* Action / Search Bar */}
@@ -59,7 +46,8 @@ export default function SkillsSection() {
           <div className="w-full md:w-60 relative">
             <input
               type="text"
-              placeholder="Filter skills (e.g. React, C++)..."
+              aria-label="Search skills"
+              placeholder="Search skills"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-4 py-2.5 rounded-full glass-panel border border-[var(--border-color)] text-xs text-[var(--text-main)] placeholder-[var(--text-dim)] focus:outline-none focus:border-[var(--primary)] transition-colors"
@@ -85,7 +73,7 @@ export default function SkillsSection() {
           <div className="space-y-1">
             <span className="font-caps text-[10px] text-[var(--primary)] tracking-wider uppercase font-bold flex items-center gap-1.5">
               <Zap size={13} className="text-[var(--primary)]" />
-              <span>Core Technologies Inferred from GitHub & Stack ({computedTechnologies.length})</span>
+              <span>Tools and languages from my projects</span>
             </span>
             <div className="flex flex-wrap gap-1.5 pt-1">
               {computedTechnologies.map((tech, i) => (
@@ -135,9 +123,6 @@ export default function SkillsSection() {
                     <h3 className="font-display text-lg md:text-xl font-bold text-[var(--text-main)]">
                       {category.category}
                     </h3>
-                    <span className="font-caps text-[10px] text-[var(--primary)] tracking-wider font-semibold">
-                      {filteredItems.length} TECHNOLOGIES
-                    </span>
                   </div>
                 </div>
               </div>
@@ -148,37 +133,16 @@ export default function SkillsSection() {
                 </p>
               )}
 
-              {/* Skill Bars */}
-              <div className="space-y-3.5">
-                {filteredItems.map((skill, sIdx) => (
-                  <div key={sIdx} className="space-y-1">
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="flex items-center gap-1.5 font-mono text-[var(--text-main)]">
-                        {skill.highlight && (
-                          <Zap size={11} className="text-[var(--primary)]" />
-                        )}
-                        {skill.name}
-                      </span>
-                      <span className="flex items-center gap-1.5 text-[10px] font-mono text-[var(--text-dim)]">
-                        {skill.verified && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
-                            title="Verified: measured from live GitHub language analytics"
-                          />
-                        )}
-                        <span>{skill.level != null ? `${skill.level}%` : '—'}</span>
-                      </span>
-                    </div>
-
-                    <div className="w-full h-1.5 bg-[var(--bg-surface-high)] rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-[var(--primary-container)] to-[var(--primary)] rounded-full transition-all duration-700 group-hover:shadow-[0_0_10px_var(--primary-glow)]"
-                        style={{ width: `${skill.level != null ? skill.level : 0}%` }}
-                      />
-                    </div>
-                  </div>
+              <ul className="flex flex-wrap gap-2">
+                {filteredItems.map(skill => (
+                  <li
+                    key={skill.name}
+                    className="rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-sm text-[var(--text-muted)]"
+                  >
+                    {skill.name}
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           );
         })}
